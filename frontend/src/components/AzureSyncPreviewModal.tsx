@@ -12,7 +12,8 @@ type AzureSyncPreviewModalProps = {
   year: number
   month: number
   busy: boolean
-  onConfirm: (ignoreAssigneeNames: string[]) => void
+  selectedConnectionIds: number[]
+  onConfirm: (ignoreAssigneeNames: string[], connectionIds: number[]) => void
   onCancel: () => void
   onRefreshPreview: () => Promise<void>
   onQuickRegisterAssignees: (assigneeNames: string[]) => Promise<void>
@@ -27,11 +28,19 @@ export function AzureSyncPreviewModal({
   year,
   month,
   busy,
+  selectedConnectionIds,
   onConfirm,
   onCancel,
   onRefreshPreview,
   onQuickRegisterAssignees,
 }: AzureSyncPreviewModalProps) {
+  const collections = preview.collections ?? []
+  const okCollections = collections.filter((coll) => coll.ok)
+  const failedCollections = collections.filter((coll) => !coll.ok)
+  const hasPartialFailure = okCollections.length > 0 && failedCollections.length > 0
+  const allFailed = collections.length > 0 && okCollections.length === 0
+  const validConnectionIds = okCollections.map((coll) => coll.connection_id)
+  const totalAssignees = preview.assignees.length
   const initialIgnored = useMemo(() => {
     const names = new Set<string>()
     for (const row of preview.assignees) {
@@ -78,7 +87,7 @@ export function AzureSyncPreviewModal({
       setUnmappedPrompt(true)
       return
     }
-    onConfirm(Array.from(ignored))
+    onConfirm(Array.from(ignored), selectedConnectionIds)
   }
 
   const registerAllAndSync = async () => {
@@ -86,7 +95,7 @@ export function AzureSyncPreviewModal({
     try {
       await onQuickRegisterAssignees(unmappedActive.map((row) => row.assignee_name))
       setUnmappedPrompt(false)
-      onConfirm(Array.from(ignored))
+      onConfirm(Array.from(ignored), selectedConnectionIds)
     } finally {
       setRegisterAllBusy(false)
     }
@@ -123,6 +132,63 @@ export function AzureSyncPreviewModal({
               ? ` · ${preview.mapper_ignored_count} ignorada(s) por dados inválidos`
               : ''}
           </p>
+          {collections.length > 0 && (
+            <div className="mt-3 overflow-x-auto">
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Coleção</Th>
+                    <Th>Campo de data</Th>
+                    <Th>Tasks encontradas</Th>
+                    <Th>Colaboradores</Th>
+                    <Th>Situação</Th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {collections.map((coll) => (
+                    <tr key={coll.connection_id}>
+                      <Td className="font-medium">{coll.organization}</Td>
+                      <Td className="text-sm text-muted" title={coll.work_date_field ?? undefined}>
+                        {coll.ok
+                          ? coll.work_date_field_label ?? '—'
+                          : '—'}
+                      </Td>
+                      <Td>{coll.ok ? coll.tasks_found : '—'}</Td>
+                      <Td>{coll.ok ? (coll.assignee_count ?? '—') : '—'}</Td>
+                      <Td>
+                        {coll.ok ? (
+                          <span className="text-emerald-800">Pronta</span>
+                        ) : (
+                          <span className="text-red-800" title={coll.errors.join('; ')}>
+                            Erro — {coll.errors.join('; ') || 'falha de conexão'}
+                          </span>
+                        )}
+                      </Td>
+                    </tr>
+                  ))}
+                  <tr className="bg-paper/60 font-medium">
+                    <Td>Total</Td>
+                    <Td className="text-muted">—</Td>
+                    <Td>{preview.tasks_found}</Td>
+                    <Td>{totalAssignees}</Td>
+                    <Td className="text-muted">
+                      {preview.mappable_tasks} importável(is)
+                    </Td>
+                  </tr>
+                </tbody>
+              </Table>
+            </div>
+          )}
+          {failedCollections.length > 0 && (
+            <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-900">
+              {failedCollections.map((coll) => (
+                <p key={coll.connection_id}>
+                  <span className="font-semibold">{coll.organization}:</span>{' '}
+                  {coll.errors.join('; ') || 'Não foi possível consultar esta coleção.'}
+                </p>
+              ))}
+            </div>
+          )}
           <div className="mt-3 rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900 ring-1 ring-inset ring-red-200">
             <p className="font-semibold text-red-800">
               Marque quem não deve entrar no painel — linhas em vermelho não serão importadas.
@@ -264,8 +330,25 @@ export function AzureSyncPreviewModal({
               <Button type="button" variant="secondary" disabled={busy} onClick={onCancel}>
                 Cancelar
               </Button>
-              <Button type="button" disabled={busy} onClick={requestConfirm}>
-                {busy ? 'Importando…' : 'Confirmar sincronização'}
+              {hasPartialFailure && (
+                <Button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onConfirm(Array.from(ignored), validConnectionIds)}
+                >
+                  {busy ? 'Importando…' : 'Sincronizar fontes válidas'}
+                </Button>
+              )}
+              <Button
+                type="button"
+                disabled={busy || allFailed || okCollections.length === 0}
+                onClick={requestConfirm}
+              >
+                {busy
+                  ? 'Importando…'
+                  : hasPartialFailure
+                    ? 'Sincronizar todas selecionadas'
+                    : 'Confirmar sincronização'}
               </Button>
             </div>
           </div>
@@ -319,7 +402,7 @@ export function AzureSyncPreviewModal({
                 disabled={registerAllBusy || busy}
                 onClick={() => {
                   setUnmappedPrompt(false)
-                  onConfirm(Array.from(ignored))
+                  onConfirm(Array.from(ignored), selectedConnectionIds)
                 }}
               >
                 Sincronizar sem cadastrar

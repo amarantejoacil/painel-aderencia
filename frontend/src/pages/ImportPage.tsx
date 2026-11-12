@@ -6,11 +6,15 @@ import { Table, Td, Th } from '@/components/ui/table'
 import { AzureSyncPreviewModal } from '@/components/AzureSyncPreviewModal'
 import {
   api,
+  type AzureDevOpsConnection,
   type AzureDevOpsSyncPreview,
   type AzureDevOpsSyncResult,
   type ImportPreview,
   type ImportResult,
 } from '@/lib/api'
+import { AzureCollectionFilter } from '@/components/AzureCollectionFilter'
+import { useAzureCollectionFilter } from '@/hooks/useAzureCollectionFilter'
+import { findPresetByOrganization } from '@/lib/azureDevOpsCollectionPresets'
 import { formatDate, formatDateTime, monthLabel } from '@/lib/format'
 
 type PendingImport = {
@@ -57,7 +61,35 @@ function PeriodImportNotice({ message }: { message: string }) {
   )
 }
 
+function formatAzureSyncMetadataSummary(meta: Record<string, unknown> | null | undefined): string | null {
+  if (!meta || typeof meta !== 'object') return null
+  const orgs = meta.organizations
+  if (!Array.isArray(orgs) || orgs.length === 0) return null
+  const tasks = meta.tasks_by_organization as Record<string, number> | undefined
+  const parts = orgs.map((org) => {
+    const label = String(org)
+    const count = tasks?.[label]
+    return count != null ? `${label} (${count} Tasks)` : label
+  })
+  return parts.join(' · ')
+}
+
+function importMatchesOrganization(
+  item: ImportResult,
+  filter: ReturnType<typeof useAzureCollectionFilter>['value'],
+): boolean {
+  if (filter === 'all') return true
+  const meta = item.sync_metadata
+  if (meta && Array.isArray(meta.organizations)) {
+    return meta.organizations.some(
+      (org) => String(org).trim().toLowerCase() === filter.toLowerCase(),
+    )
+  }
+  return item.source !== 'azure_api' && filter === 'NucleoIA'
+}
+
 export function ImportPage() {
+  const { value: historyOrganization } = useAzureCollectionFilter()
   const [imports, setImports] = useState<ImportResult[]>([])
   const [result, setResult] = useState<ImportResult | null>(null)
   const [pending, setPending] = useState<PendingImport | null>(null)
@@ -72,6 +104,13 @@ export function ImportPage() {
   const [azureMonth, setAzureMonth] = useState(new Date().getMonth() + 1)
   const [syncResult, setSyncResult] = useState<AzureDevOpsSyncResult | null>(null)
   const [azurePreview, setAzurePreview] = useState<AzureDevOpsSyncPreview | null>(null)
+  const [azureConnections, setAzureConnections] = useState<AzureDevOpsConnection[]>([])
+  const [selectedSourceIds, setSelectedSourceIds] = useState<number[]>([])
+
+  const filteredImports = useMemo(
+    () => imports.filter((item) => importMatchesOrganization(item, historyOrganization)),
+    [imports, historyOrganization],
+  )
 
   const months = useMemo(
     () =>
@@ -98,10 +137,25 @@ export function ImportPage() {
     }
   }, [])
 
+  const loadAzureConnections = useCallback(async () => {
+    try {
+      const rows = await api.listAzureDevOpsConnections()
+      const eligible = rows.filter((row) => row.sync_enabled && row.configured)
+      setAzureConnections(eligible)
+      setSelectedSourceIds(eligible.map((row) => row.id))
+    } catch {
+      setAzureConnections([])
+      setSelectedSourceIds([])
+    }
+  }, [])
+
   useEffect(() => {
     void loadImports().catch(() => setImports([]))
     void loadAzureStatus()
-  }, [loadImports, loadAzureStatus])
+    void loadAzureConnections()
+  }, [loadImports, loadAzureStatus, loadAzureConnections])
+
+  const syncSourcesSelected = selectedSourceIds.length > 0
 
   const prepareImport = async (file: File | undefined) => {
     if (!file) return
@@ -160,12 +214,15 @@ export function ImportPage() {
     setDetails([])
     setSyncResult(null)
     try {
-      const preview = await api.previewAzureDevOpsSync(azureYear, azureMonth)
+      const preview = await api.previewAzureDevOpsSync(azureYear, azureMonth, selectedSourceIds)
       setAzurePreview(preview)
     } catch (err) {
-      const typed = err as Error & { details?: string[] }
+      const typed = err as Error & {
+        details?: string[]
+        detail?: { message?: string; details?: string[] }
+      }
       setError(typed.message)
-      setDetails(typed.details ?? [])
+      setDetails(typed.details ?? typed.detail?.details ?? [])
     } finally {
       setBusy(false)
     }
@@ -174,7 +231,7 @@ export function ImportPage() {
   const refreshAzurePreview = useCallback(async () => {
     const preview = await api.previewAzureDevOpsSync(azureYear, azureMonth)
     setAzurePreview(preview)
-  }, [azureYear, azureMonth])
+  }, [azureYear, azureMonth, selectedSourceIds])
 
   const quickRegisterAssignees = useCallback(
     async (assigneeNames: string[]) => {
@@ -194,12 +251,20 @@ export function ImportPage() {
     [azureYear, azureMonth, refreshAzurePreview],
   )
 
-  const confirmAzureSync = async (ignoreAssigneeNames: string[]) => {
+  const confirmAzureSync = async (
+    ignoreAssigneeNames: string[],
+    connectionIds: number[] = selectedSourceIds,
+  ) => {
     setBusy(true)
     setError(null)
     setDetails([])
     try {
-      const response = await api.syncAzureDevOps(azureYear, azureMonth, ignoreAssigneeNames)
+      const response = await api.syncAzureDevOps(
+        azureYear,
+        azureMonth,
+        ignoreAssigneeNames,
+        connectionIds,
+      )
       setSyncResult(response)
       setAzurePreview(null)
       setLastSyncAt(response.last_sync_at)
@@ -207,9 +272,12 @@ export function ImportPage() {
       await loadImports()
       await loadAzureStatus()
     } catch (err) {
-      const typed = err as Error & { details?: string[] }
+      const typed = err as Error & {
+        details?: string[]
+        detail?: { message?: string; details?: string[] }
+      }
       setError(typed.message)
-      setDetails(typed.details ?? [])
+      setDetails(typed.details ?? typed.detail?.details ?? [])
     } finally {
       setBusy(false)
     }
@@ -346,6 +414,56 @@ export function ImportPage() {
                 </select>
               </label>
             </div>
+            {azureConnections.length > 0 && (
+              <div className="space-y-2 rounded-md border border-line bg-paper/40 p-3">
+                <p className="text-sm font-medium">Fontes para sincronização</p>
+                <p className="text-xs text-muted">
+                  Escolha quais coleções entram nesta operação. Coleções não selecionadas permanecem
+                  intactas no painel.
+                </p>
+                <ul className="space-y-2">
+                  {azureConnections.map((conn) => {
+                    const preset = findPresetByOrganization(conn.organization)
+                    const label = preset?.department ?? conn.organization
+                    const checked = selectedSourceIds.includes(conn.id)
+                    return (
+                      <li key={conn.id}>
+                        <label className="flex cursor-pointer items-start gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            className="mt-0.5"
+                            checked={checked}
+                            disabled={!azureConfigured || busy}
+                            onChange={(e) => {
+                              setSelectedSourceIds((prev) => {
+                                if (e.target.checked) {
+                                  return prev.includes(conn.id) ? prev : [...prev, conn.id]
+                                }
+                                return prev.filter((id) => id !== conn.id)
+                              })
+                            }}
+                          />
+                          <span>
+                            <span className="font-medium">{label}</span>
+                            <span className="text-muted"> — {conn.organization}</span>
+                            {conn.projects.length > 0 && (
+                              <span className="mt-0.5 block text-xs text-muted">
+                                Projetos: {conn.projects.join(', ')}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </div>
+            )}
+            {azureConfigured && azureConnections.length === 0 && (
+              <p className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                Nenhuma coleção ativa e configurada. Ajuste em Configurações → Azure DevOps.
+              </p>
+            )}
             {azurePeriodExisting.length > 0 && (
               <PeriodImportNotice
                 message={buildAzureRepeatWarning(
@@ -357,7 +475,7 @@ export function ImportPage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                disabled={!azureConfigured || busy}
+                disabled={!azureConfigured || busy || !syncSourcesSelected}
                 onClick={() => void startAzureSync()}
               >
                 {busy ? 'Carregando…' : 'Sincronizar Azure DevOps'}
@@ -557,11 +675,16 @@ export function ImportPage() {
 
       {imports.length > 0 && (
         <Card>
-          <h3 className="font-semibold">Importações realizadas</h3>
-          <p className="mt-1 text-sm text-muted">
-            {imports.length} importação{imports.length === 1 ? '' : 'ões'} armazenada
-            {imports.length === 1 ? '' : 's'}.
-          </p>
+          <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div>
+              <h3 className="font-semibold">Importações realizadas</h3>
+              <p className="mt-1 text-sm text-muted">
+                {filteredImports.length} de {imports.length} exibida
+                {filteredImports.length === 1 ? '' : 's'} (filtro por coleção no histórico).
+              </p>
+            </div>
+            <AzureCollectionFilter className="w-full max-w-xs text-sm" />
+          </div>
           <Table className="mt-4">
             <thead>
               <tr>
@@ -576,7 +699,7 @@ export function ImportPage() {
               </tr>
             </thead>
             <tbody>
-              {imports.map((item) => (
+              {filteredImports.map((item) => (
                 <tr key={item.id}>
                   <Td className="whitespace-nowrap">{formatDateTime(item.imported_at)}</Td>
                   <Td>{SOURCE_LABEL[item.source ?? 'csv']}</Td>
@@ -586,11 +709,18 @@ export function ImportPage() {
                       : '—'}
                   </Td>
                   <Td>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span>{item.filename}</span>
-                      {item.id === latestId && (
-                        <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
-                          Em uso no painel
+                    <div className="flex flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{item.filename}</span>
+                        {item.id === latestId && (
+                          <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
+                            Em uso no painel
+                          </span>
+                        )}
+                      </div>
+                      {item.source === 'azure_api' && formatAzureSyncMetadataSummary(item.sync_metadata) && (
+                        <span className="text-xs text-muted">
+                          {formatAzureSyncMetadataSummary(item.sync_metadata)}
                         </span>
                       )}
                     </div>
@@ -622,7 +752,10 @@ export function ImportPage() {
           year={azureYear}
           month={azureMonth}
           busy={busy}
-          onConfirm={(ignoreAssigneeNames) => void confirmAzureSync(ignoreAssigneeNames)}
+          selectedConnectionIds={selectedSourceIds}
+          onConfirm={(ignoreAssigneeNames, connectionIds) =>
+            void confirmAzureSync(ignoreAssigneeNames, connectionIds)
+          }
           onCancel={() => setAzurePreview(null)}
           onRefreshPreview={refreshAzurePreview}
           onQuickRegisterAssignees={quickRegisterAssignees}

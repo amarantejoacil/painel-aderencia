@@ -23,8 +23,10 @@ from app.schemas import (
     SprintAnalysisLatestOut,
     SprintAnalysisOut,
 )
-from app.services.azure_devops_config import build_service, is_configured
+from app.services.azure_devops_connections import build_service_for_organization
+from app.services.azure_devops_config import is_configured
 from app.services.azure_devops_errors import AzureDevOpsConfigError, AzureDevOpsError
+from app.services.azure_organization_query import project_organization_dependency
 from app.services.project_tracking.catalog import resolve_scope
 from app.services.project_tracking.facade import (
     build_evolution,
@@ -53,26 +55,30 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 GENERIC_MESSAGE = "Não foi possível consultar o Azure DevOps."
 
 
-def _service_or_error(db: Session):
+def _service_for_organization(db: Session, organization: str):
     try:
-        return build_service(db)
+        return build_service_for_organization(db, organization)
     except AzureDevOpsConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.get("/scopes", response_model=list[ProjectScopeOut])
-def list_scopes(db: Session = Depends(get_db)) -> list[ProjectScopeOut]:
+def list_scopes(
+    organization: str = Depends(project_organization_dependency),
+    db: Session = Depends(get_db),
+) -> list[ProjectScopeOut]:
     if not is_configured(db):
         raise HTTPException(status_code=503, detail="Integração Azure DevOps não configurada.")
     try:
-        service = _service_or_error(db)
-        scopes = load_scopes(db, service)
+        service = _service_for_organization(db, organization)
+        scopes = load_scopes(db, service, organization=organization)
         return [
             ProjectScopeOut(
                 key=item.key,
                 label=item.label,
                 team_project=item.team_project,
                 area_path=item.area_path,
+                organization=item.organization,
             )
             for item in scopes
         ]
@@ -85,13 +91,14 @@ def get_overview(
     year: int = Query(ge=2000, le=2100),
     month: int = Query(ge=1, le=12),
     scope_key: str | None = None,
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> ProjectOverviewOut:
     if not is_configured(db):
         raise HTTPException(status_code=503, detail="Integração Azure DevOps não configurada.")
     try:
-        service = _service_or_error(db)
-        scopes = load_scopes(db, service)
+        service = _service_for_organization(db, organization)
+        scopes = load_scopes(db, service, organization=organization)
         scope = resolve_scope(scopes, team_project=None, area_path=None, scope_key=scope_key)
         payload = build_overview(service, year=year, month=month, scope=scope, all_scopes=scopes)
         return ProjectOverviewOut.model_validate(payload)
@@ -104,13 +111,14 @@ def list_sprints(
     year: int = Query(ge=2000, le=2100),
     month: int = Query(ge=1, le=12),
     scope_key: str = Query(min_length=3),
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> ProjectSprintsOut:
     if not is_configured(db):
         raise HTTPException(status_code=503, detail="Integração Azure DevOps não configurada.")
     try:
-        service = _service_or_error(db)
-        scopes = load_scopes(db, service)
+        service = _service_for_organization(db, organization)
+        scopes = load_scopes(db, service, organization=organization)
         scope = resolve_scope(scopes, team_project=None, area_path=None, scope_key=scope_key)
         if scope is None:
             raise HTTPException(status_code=404, detail="Escopo de projeto não encontrado.")
@@ -125,13 +133,14 @@ def list_sprint_refs_route(
     year: int = Query(ge=2000, le=2100),
     month: int = Query(ge=1, le=12),
     scope_key: str = Query(min_length=3),
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> list[SprintRefOut]:
     if not is_configured(db):
         raise HTTPException(status_code=503, detail="Integração Azure DevOps não configurada.")
     try:
-        service = _service_or_error(db)
-        scopes = load_scopes(db, service)
+        service = _service_for_organization(db, organization)
+        scopes = load_scopes(db, service, organization=organization)
         scope = resolve_scope(scopes, team_project=None, area_path=None, scope_key=scope_key)
         if scope is None:
             raise HTTPException(status_code=404, detail="Escopo de projeto não encontrado.")
@@ -160,9 +169,10 @@ def _report_payload(
     year: int,
     month: int,
     scope_key: str | None,
+    organization: str,
 ) -> dict:
-    service = _service_or_error(db)
-    scopes = load_scopes(db, service)
+    service = _service_for_organization(db, organization)
+    scopes = load_scopes(db, service, organization=organization)
     scope = resolve_scope(scopes, team_project=None, area_path=None, scope_key=scope_key or None)
     if report_type == "consolidated":
         if scope_key:
@@ -192,6 +202,7 @@ def get_project_report(
     year: int = Query(ge=2000, le=2100),
     month: int = Query(ge=0, le=12),
     scope_key: str | None = None,
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> ProjectReportOut:
     if not is_configured(db):
@@ -203,6 +214,7 @@ def get_project_report(
             year=year,
             month=month,
             scope_key=scope_key,
+            organization=organization,
         )
         return ProjectReportOut.model_validate(payload)
     except AzureDevOpsError as exc:
@@ -215,6 +227,7 @@ def export_project_report(
     year: int = Query(ge=2000, le=2100),
     month: int = Query(ge=0, le=12),
     scope_key: str | None = None,
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> PlainTextResponse:
     if not is_configured(db):
@@ -226,6 +239,7 @@ def export_project_report(
             year=year,
             month=month,
             scope_key=scope_key,
+            organization=organization,
         )
         filename = f"relatorio-projetos-{report_type}-{year}-{month:02d}.txt"
         return PlainTextResponse(
@@ -241,13 +255,14 @@ def get_evolution(
     year: int = Query(ge=2000, le=2100),
     scope_key: str = Query(min_length=3),
     month: int | None = Query(default=None, ge=0, le=12),
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> ProjectEvolutionOut:
     if not is_configured(db):
         raise HTTPException(status_code=503, detail="Integração Azure DevOps não configurada.")
     try:
-        service = _service_or_error(db)
-        scopes = load_scopes(db, service)
+        service = _service_for_organization(db, organization)
+        scopes = load_scopes(db, service, organization=organization)
         scope = resolve_scope(scopes, team_project=None, area_path=None, scope_key=scope_key)
         if scope is None:
             raise HTTPException(status_code=404, detail="Escopo de projeto não encontrado.")
@@ -298,6 +313,7 @@ def get_latest_sprint_analysis(
 def create_sprint_analysis(
     payload: SprintAnalysisCreate,
     background: BackgroundTasks,
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> SprintAnalysisOut:
     if not is_configured(db):
@@ -307,8 +323,8 @@ def create_sprint_analysis(
     if not is_enabled_for_use(db):
         raise HTTPException(status_code=503, detail="Integração de IA desabilitada ou não configurada.")
     try:
-        service = _service_or_error(db)
-        scopes = load_scopes(db, service)
+        service = _service_for_organization(db, organization)
+        scopes = load_scopes(db, service, organization=organization)
     except AzureDevOpsError as exc:
         raise HTTPException(status_code=502, detail=GENERIC_MESSAGE) from exc
     scope = resolve_scope(scopes, team_project=None, area_path=None, scope_key=payload.scope_key)
@@ -346,12 +362,13 @@ def get_sprint_analysis(report_id: int, db: Session = Depends(get_db)) -> Sprint
 def get_sprint_detail(
     sprint_key: str,
     area_path: str | None = None,
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> ProjectSprintDetailOut:
     if not is_configured(db):
         raise HTTPException(status_code=503, detail="Integração Azure DevOps não configurada.")
     try:
-        service = _service_or_error(db)
+        service = _service_for_organization(db, organization)
         payload = build_sprint_detail(service, sprint_key, area_path=area_path)
         return ProjectSprintDetailOut.model_validate(payload)
     except ValueError as exc:
@@ -389,6 +406,7 @@ def _executive_out(row: ExecutiveReport) -> ExecutiveReportOut:
 def create_executive_report(
     payload: ExecutiveReportCreate,
     background: BackgroundTasks,
+    organization: str = Depends(project_organization_dependency),
     db: Session = Depends(get_db),
 ) -> ExecutiveReportOut:
     if not is_configured(db):
@@ -409,8 +427,8 @@ def create_executive_report(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     try:
-        service = _service_or_error(db)
-        scopes = load_scopes(db, service)
+        service = _service_for_organization(db, organization)
+        scopes = load_scopes(db, service, organization=organization)
     except AzureDevOpsError as exc:
         raise HTTPException(status_code=502, detail=GENERIC_MESSAGE) from exc
 

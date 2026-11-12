@@ -5,7 +5,7 @@ import re
 from calendar import monthrange
 from datetime import date
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -37,7 +37,41 @@ SYSTEM_FIELDS = [
 WORK_DATE_NAME_PATTERNS = (
     re.compile(r"data\s*refer[eê]ncia", re.IGNORECASE),
     re.compile(r"data\s*de\s*refer[eê]ncia", re.IGNORECASE),
+    re.compile(r"Custom\.DataReferencia", re.IGNORECASE),
+    re.compile(r"Custom\..*Referencia", re.IGNORECASE),
 )
+WORK_DATE_CREATED_PATTERNS = (
+    re.compile(r"^created\s*date$", re.IGNORECASE),
+    re.compile(r"data\s*de\s*cria", re.IGNORECASE),
+    re.compile(r"System\.CreatedDate", re.IGNORECASE),
+)
+WORK_DATE_FALLBACK_FIELD = "System.CreatedDate"
+
+
+def should_persist_work_date_field(current: str | None, discovered: str) -> bool:
+    """Atualiza mapeamento salvo quando ainda vazio, usa Create Date ou troca por Data referência."""
+    cur = (current or "").strip()
+    disc = (discovered or "").strip()
+    if not disc:
+        return False
+    if not cur:
+        return True
+    if cur == disc:
+        return False
+    if cur == WORK_DATE_FALLBACK_FIELD and disc != WORK_DATE_FALLBACK_FIELD:
+        return True
+    if disc.startswith("Custom.") and cur.startswith("Custom.") and cur != disc:
+        return True
+    return False
+
+
+def label_work_date_field(reference: str) -> str:
+    ref = (reference or "").strip()
+    if ref == WORK_DATE_FALLBACK_FIELD:
+        return "Create Date"
+    if ref.startswith("Custom."):
+        return "Data referência"
+    return ref or "—"
 ACTIVITY_NAME_PATTERNS = (
     re.compile(r"^atividade$", re.IGNORECASE),
     re.compile(r"^activity$", re.IGNORECASE),
@@ -162,12 +196,40 @@ class AzureDevOpsService:
         if response.status_code >= 500:
             raise AzureDevOpsConnectionError("Azure DevOps indisponível no momento.")
         if response.status_code >= 400:
+            detail = ""
+            try:
+                body = response.json()
+                if isinstance(body, dict):
+                    message = body.get("message")
+                    if isinstance(message, str) and message.strip():
+                        detail = message.strip()
+            except ValueError:
+                pass
+            if detail:
+                logger.warning("Azure DevOps HTTP %s: %s", response.status_code, detail)
+                raise AzureDevOpsConnectionError(detail)
             raise AzureDevOpsConnectionError("Não foi possível conectar ao Azure DevOps.")
 
         try:
             return response.json()
         except ValueError as exc:
             raise AzureDevOpsConnectionError("Resposta inválida do Azure DevOps.") from exc
+
+    def search_identities(self, filter_value: str) -> list[dict[str, str | None]]:
+        from app.services.azure_assignee_identity import identity_from_directory_item
+
+        query = urlencode(
+            {
+                "searchFilter": "General",
+                "filterValue": filter_value.strip(),
+                "queryMembership": "None",
+                "api-version": "6.0",
+            }
+        )
+        payload = self._request("GET", f"{self.org_base}/_apis/identities?{query}")
+        values = payload.get("value") if isinstance(payload, dict) else payload
+        people = [identity_from_directory_item(item) for item in values or []]
+        return [item for item in people if item.get("display_name") or item.get("unique_name")]
 
     def list_team_projects(self) -> list[str]:
         url = f"{self.org_base}/_apis/projects?api-version={API_VERSION}&$top=200&stateFilter=WellFormed"
@@ -229,18 +291,56 @@ class AzureDevOpsService:
                     return reference
         return matches[0]
 
+    def _field_reference_in_catalog(self, reference: str) -> bool:
+        ref = reference.strip()
+        if not ref:
+            return False
+        for field in self._load_field_catalog():
+            if str(field.get("referenceName") or "") == ref:
+                return True
+        return False
+
     def resolve_work_date_field(self) -> str:
         if self._resolved_work_date_field:
             return self._resolved_work_date_field
-        if self.work_date_field:
-            self._resolved_work_date_field = self.work_date_field
-            return self._resolved_work_date_field
-        discovered = self._match_field(WORK_DATE_NAME_PATTERNS)
-        if not discovered:
-            raise AzureDevOpsError(
-                "Campo 'Data referência' não encontrado. Configure AZURE_DEVOPS_FIELD_WORK_DATE."
+
+        configured = self.work_date_field.strip()
+        if configured:
+            stale = (
+                self._field_catalog is not None and not self._field_reference_in_catalog(configured)
             )
-        self._resolved_work_date_field = discovered
+            if not stale:
+                if configured == WORK_DATE_FALLBACK_FIELD:
+                    discovered_custom = self._match_field(WORK_DATE_NAME_PATTERNS, prefer_custom=True)
+                    if discovered_custom:
+                        self._resolved_work_date_field = discovered_custom
+                        return self._resolved_work_date_field
+                self._resolved_work_date_field = configured
+                return self._resolved_work_date_field
+            logger.warning(
+                "Coleção %s: campo de data %s não existe nesta organização; redescobrindo.",
+                self.organization,
+                configured,
+            )
+
+        discovered_custom = self._match_field(WORK_DATE_NAME_PATTERNS, prefer_custom=True)
+        if discovered_custom:
+            self._resolved_work_date_field = discovered_custom
+            return self._resolved_work_date_field
+
+        discovered = self._match_field(WORK_DATE_NAME_PATTERNS)
+        if discovered:
+            self._resolved_work_date_field = discovered
+            return self._resolved_work_date_field
+
+        created = self._match_field(WORK_DATE_CREATED_PATTERNS) or WORK_DATE_FALLBACK_FIELD
+        if created == WORK_DATE_FALLBACK_FIELD:
+            logger.info(
+                "Coleção %s: campo 'Data referência' não encontrado; usando %s.",
+                self.organization,
+                created,
+            )
+        self._resolved_work_date_field = created
         return self._resolved_work_date_field
 
     def resolve_activity_field(self) -> str | None:
@@ -314,10 +414,22 @@ class AzureDevOpsService:
             "selected_mapping": selected,
         }
 
-    def _query_task_ids_for_project(self, project: str, year: int, month: int) -> list[int]:
+    def _query_task_ids_for_project(
+        self,
+        project: str,
+        year: int,
+        month: int,
+        *,
+        assignee_literal: str | None = None,
+    ) -> list[int]:
         start = date(year, month, 1)
         end = date(year, month, monthrange(year, month)[1])
         work_date_field = self.resolve_work_date_field()
+        assignee_clause = ""
+        if assignee_literal and assignee_literal.strip():
+            assignee_clause = (
+                f" AND [System.AssignedTo] = '{self._escape_wiql(assignee_literal.strip())}'"
+            )
         wiql = {
             "query": (
                 f"SELECT [System.Id] FROM WorkItems "
@@ -326,6 +438,7 @@ class AzureDevOpsService:
                 f"AND [System.State] <> 'Removed' "
                 f"AND [{work_date_field}] >= '{start.isoformat()}' "
                 f"AND [{work_date_field}] <= '{end.isoformat()}'"
+                f"{assignee_clause}"
             )
         }
         wiql_url = f"{self.project_base(project)}/_apis/wit/wiql?api-version={API_VERSION}"
@@ -338,9 +451,31 @@ class AzureDevOpsService:
                 continue
         return ids
 
-    def query_task_ids(self, year: int, month: int) -> list[int]:
+    def query_task_ids(
+        self,
+        year: int,
+        month: int,
+        *,
+        assignee_literals_by_project: dict[str, list[str]] | None = None,
+    ) -> list[int]:
         seen: set[int] = set()
         ordered: list[int] = []
+
+        if assignee_literals_by_project:
+            for project, literals in assignee_literals_by_project.items():
+                for literal in literals:
+                    for task_id in self._query_task_ids_for_project(
+                        project,
+                        year,
+                        month,
+                        assignee_literal=literal,
+                    ):
+                        if task_id in seen:
+                            continue
+                        seen.add(task_id)
+                        ordered.append(task_id)
+            return ordered
+
         for project in self.projects:
             for task_id in self._query_task_ids_for_project(project, year, month):
                 if task_id in seen:
@@ -363,7 +498,11 @@ class AzureDevOpsService:
         if completed_hours_field not in fields:
             fields.append(completed_hours_field)
         for extra in TJMT_EXTRA_WORK_ITEM_FIELDS:
-            if extra not in fields:
+            if extra in fields:
+                continue
+            if self._field_catalog is None:
+                self._load_field_catalog()
+            if self._field_reference_in_catalog(extra):
                 fields.append(extra)
 
         items: list[dict[str, Any]] = []

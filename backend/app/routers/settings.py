@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -10,6 +10,14 @@ from app.schemas import (
     AiSettingsOut,
     AiSettingsUpdate,
     AiTestOut,
+    AzureDevOpsConnectionCreate,
+    AzureDevOpsConnectionOut,
+    AzureDevOpsConnectionUpdate,
+    ConnectionImportCollaboratorOut,
+    ConnectionImportCollaboratorsUpdate,
+    ValidateAzureAssigneeIn,
+    ValidateAzureAssigneeOut,
+    AzureDevOpsCredentialsUpdate,
     AzureDevOpsSettingsOut,
     AzureDevOpsSettingsUpdate,
     AzureDevOpsTestOut,
@@ -45,10 +53,28 @@ from app.services.azure_devops_config import (
     build_service,
     get_config_view,
     get_ignored_project_scope_keys,
+    get_settings_row,
     is_configured,
     record_test_result,
     save_ignored_project_scope_keys,
     save_settings,
+)
+from app.services.azure_validate_assignee import validate_and_persist_assignee
+from app.services.collaborator_azure_sources import (
+    list_connection_import_collaborators,
+    replace_connection_import_sources,
+)
+from app.services.azure_import_targets import normalize_import_mode
+from app.services.azure_devops_connections import (
+    build_service_for_connection,
+    create_connection,
+    delete_connection,
+    get_connection,
+    list_connections,
+    record_connection_test_result,
+    save_global_credentials,
+    to_connection_view,
+    update_connection,
 )
 from app.services.project_tracking.facade import load_scopes
 from app.services.azure_devops_errors import (
@@ -111,6 +137,195 @@ def update_azure_devops_settings(
     except Exception as exc:
         raise HTTPException(status_code=500, detail="Não foi possível salvar a configuração.") from exc
 
+    return AzureDevOpsSettingsOut(
+        configured=view.configured,
+        base_url=view.base_url,
+        organization=view.organization,
+        project=view.project,
+        projects=view.projects,
+        pat_configured=view.pat_configured,
+        pat_expires_at=view.pat_expires_at,
+        last_test_at=view.last_test_at,
+        last_test_ok=view.last_test_ok,
+    )
+
+
+def _connection_out(db: Session, connection) -> AzureDevOpsConnectionOut:
+    view = to_connection_view(db, connection)
+    imports = list_connection_import_collaborators(db, connection.id)
+    return AzureDevOpsConnectionOut(
+        id=view.id,
+        base_url=view.base_url,
+        organization=view.organization,
+        project=view.project,
+        projects=view.projects,
+        sync_enabled=view.sync_enabled,
+        is_primary=view.is_primary,
+        configured=view.configured,
+        pat_configured=view.pat_configured,
+        pat_expires_at=view.pat_expires_at,
+        last_test_at=view.last_test_at,
+        last_test_ok=view.last_test_ok,
+        import_collaborator_mode=getattr(connection, "import_collaborator_mode", None) or "all_project",
+        import_collaborators=[
+            ConnectionImportCollaboratorOut(
+                collaborator_id=item.collaborator_id,
+                name=item.collaborator_name,
+                team_project=item.team_project,
+                azure_unique_name=item.azure_unique_name,
+                azure_wiql_assignee=item.azure_wiql_assignee,
+            )
+            for item in imports
+        ],
+    )
+
+
+@router.get("/azure-devops/connections", response_model=list[AzureDevOpsConnectionOut])
+def list_azure_devops_connections(db: Session = Depends(get_db)) -> list[AzureDevOpsConnectionOut]:
+    return [_connection_out(db, row) for row in list_connections(db)]
+
+
+@router.post("/azure-devops/connections", response_model=AzureDevOpsConnectionOut, status_code=201)
+def create_azure_devops_connection(
+    payload: AzureDevOpsConnectionCreate,
+    db: Session = Depends(get_db),
+) -> AzureDevOpsConnectionOut:
+    try:
+        row = create_connection(
+            db,
+            base_url=payload.base_url,
+            organization=payload.organization,
+            projects=payload.projects,
+            sync_enabled=payload.sync_enabled,
+            is_primary=payload.is_primary,
+            import_collaborator_mode=payload.import_collaborator_mode,
+        )
+    except AzureDevOpsConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _connection_out(db, row)
+
+
+@router.patch("/azure-devops/connections/{connection_id}", response_model=AzureDevOpsConnectionOut)
+def patch_azure_devops_connection(
+    connection_id: int,
+    payload: AzureDevOpsConnectionUpdate,
+    db: Session = Depends(get_db),
+) -> AzureDevOpsConnectionOut:
+    row = get_connection(db, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Coleção não encontrada.")
+    try:
+        row = update_connection(
+            db,
+            row,
+            base_url=payload.base_url,
+            organization=payload.organization,
+            projects=payload.projects,
+            sync_enabled=payload.sync_enabled,
+            is_primary=payload.is_primary,
+            import_collaborator_mode=payload.import_collaborator_mode,
+        )
+    except AzureDevOpsConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _connection_out(db, row)
+
+
+@router.put(
+    "/azure-devops/connections/{connection_id}/import-collaborators",
+    response_model=AzureDevOpsConnectionOut,
+)
+def put_connection_import_collaborators(
+    connection_id: int,
+    payload: ConnectionImportCollaboratorsUpdate,
+    db: Session = Depends(get_db),
+) -> AzureDevOpsConnectionOut:
+    row = get_connection(db, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Coleção não encontrada.")
+    try:
+        mode = normalize_import_mode(payload.import_collaborator_mode)
+        replace_connection_import_sources(
+            db,
+            connection_id,
+            import_collaborator_mode=mode,
+            collaborators=[item.model_dump() for item in payload.collaborators],
+        )
+        db.refresh(row)
+    except AzureDevOpsConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return _connection_out(db, row)
+
+
+@router.post(
+    "/azure-devops/connections/{connection_id}/validate-assignee",
+    response_model=ValidateAzureAssigneeOut,
+)
+def validate_connection_assignee(
+    connection_id: int,
+    payload: ValidateAzureAssigneeIn,
+    db: Session = Depends(get_db),
+) -> ValidateAzureAssigneeOut:
+    row = get_connection(db, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Coleção não encontrada.")
+    try:
+        service = build_service_for_connection(db, row)
+        result = validate_and_persist_assignee(
+            db,
+            service=service,
+            connection_id=connection_id,
+            collaborator_id=payload.collaborator_id,
+            team_project=payload.team_project,
+        )
+    except AzureDevOpsConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return ValidateAzureAssigneeOut(**result)
+
+
+@router.delete("/azure-devops/connections/{connection_id}", status_code=204, response_class=Response)
+def remove_azure_devops_connection(connection_id: int, db: Session = Depends(get_db)) -> Response:
+    row = get_connection(db, connection_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Coleção não encontrada.")
+    try:
+        delete_connection(db, row)
+    except AzureDevOpsConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return Response(status_code=204)
+
+
+@router.post("/azure-devops/connections/{connection_id}/test", response_model=AzureDevOpsTestOut)
+def test_azure_devops_connection(connection_id: int, db: Session = Depends(get_db)) -> AzureDevOpsTestOut:
+    row = get_connection(db, connection_id)
+    if row is None:
+        return AzureDevOpsTestOut(ok=False, message="Coleção não encontrada.")
+    try:
+        service = build_service_for_connection(db, row)
+        service.test_connection()
+        record_connection_test_result(db, row, ok=True)
+        return AzureDevOpsTestOut(ok=True, message="Conexão realizada com sucesso")
+    except AzureDevOpsError as exc:
+        record_connection_test_result(db, row, ok=False)
+        return AzureDevOpsTestOut(ok=False, message=_friendly_error(exc))
+    except Exception:
+        record_connection_test_result(db, row, ok=False)
+        return AzureDevOpsTestOut(ok=False, message=GENERIC_CONNECTION_MESSAGE)
+
+
+@router.put("/azure-devops/credentials", response_model=AzureDevOpsSettingsOut)
+def update_azure_devops_credentials(
+    payload: AzureDevOpsCredentialsUpdate,
+    db: Session = Depends(get_db),
+) -> AzureDevOpsSettingsOut:
+    if payload.pat is not None and not payload.pat.strip():
+        raise HTTPException(status_code=422, detail="Informe o Personal Access Token.")
+    settings_row = get_settings_row(db)
+    if payload.pat is None and (settings_row is None or not settings_row.encrypted_pat):
+        raise HTTPException(status_code=422, detail="Informe o Personal Access Token.")
+    save_global_credentials(db, pat=payload.pat, pat_expires_at=payload.pat_expires_at)
+    view = get_config_view(db)
     return AzureDevOpsSettingsOut(
         configured=view.configured,
         base_url=view.base_url,

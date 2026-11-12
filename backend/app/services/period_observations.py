@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -74,6 +75,18 @@ def _bullet_line(*parts: str) -> str:
     return f"• {content}" if content else ""
 
 
+def _medical_certificate_coverage(absence: CollaboratorAbsence, collaborator: Collaborator) -> str | None:
+    if absence.type != "medical_certificate":
+        return None
+    daily = Decimal(str(collaborator.daily_hours or 0))
+    if absence.excused_hours is None:
+        return "Dia integral"
+    excused = Decimal(str(absence.excused_hours))
+    if daily <= 0 or excused >= daily:
+        return "Dia integral"
+    return "Meio período"
+
+
 def build_period_observations_text(
     *,
     year: int,
@@ -114,8 +127,9 @@ def build_period_observations_text(
                 _bullet_line(collaborator.name, period, note or type_label)
             )
         else:
+            coverage = _medical_certificate_coverage(absence, collaborator)
             absence_lines.append(
-                _bullet_line(collaborator.name, period, type_label, note)
+                _bullet_line(collaborator.name, period, type_label, coverage or "", note)
             )
 
     sections: list[str] = [

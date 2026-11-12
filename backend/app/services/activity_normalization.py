@@ -24,6 +24,9 @@ class NormalizedActivity:
     project: str | None = None
     activity_category: str | None = None
     source: ActivitySource = "csv"
+    azure_organization: str | None = None
+    azure_team_project: str | None = None
+    assignee_unique_name: str | None = None
 
 
 def from_parsed_csv(item: ParsedActivity, source: ActivitySource = "csv") -> NormalizedActivity:

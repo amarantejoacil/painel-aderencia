@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/card'
 import { Table, Td, Th } from '@/components/ui/table'
 import { ProjectPeriodFilters } from '@/pages/projects/ProjectPeriodFilters'
 import { ProjectModuleShell } from '@/pages/projects/ProjectModuleShell'
+import { useProjectAzureOrganization } from '@/hooks/useProjectAzureOrganization'
 import { api, type ProjectScope, type ProjectSprints } from '@/lib/api'
 import { currentYearMonth, formatDate, formatDateTime, formatPercent } from '@/lib/format'
 
@@ -32,6 +33,7 @@ function readFiltersFromSearch(params: URLSearchParams, initial: { year: number;
 }
 
 export function SprintsPage() {
+  const { organization } = useProjectAzureOrganization()
   const initial = currentYearMonth()
   const [searchParams, setSearchParams] = useSearchParams()
   const fromUrl = readFiltersFromSearch(searchParams, initial)
@@ -54,11 +56,12 @@ export function SprintsPage() {
   const canLoad = Boolean(activeScope)
 
   useEffect(() => {
+    setScopeKey('')
     api
-      .listProjectScopes()
+      .listProjectScopes(organization)
       .then(setScopes)
       .catch((err: Error) => setError(err.message))
-  }, [])
+  }, [organization])
 
   useEffect(() => {
     const next = readFiltersFromSearch(searchParams, initial)
@@ -85,11 +88,11 @@ export function SprintsPage() {
     setLoading(true)
     setError(null)
     api
-      .projectSprints({ year, month, scope_key: scopeKey })
+      .projectSprints({ year, month, scope_key: scopeKey, organization })
       .then(setData)
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false))
-  }, [year, month, scopeKey, canLoad, activeScope, setSearchParams])
+  }, [year, month, scopeKey, canLoad, activeScope, setSearchParams, organization])
 
   const rows = useMemo(() => data?.rows ?? [], [data])
   const visibleKeys = useMemo(() => rows.map((row) => row.sprint_key), [rows])
@@ -143,12 +146,15 @@ export function SprintsPage() {
     setStarting(true)
     setError(null)
     try {
-      const created = await api.createSprintAnalysis({
-        scope_key: scopeKey,
-        year,
-        month,
-        sprint_keys: selected,
-      })
+      const created = await api.createSprintAnalysis(
+        {
+          scope_key: scopeKey,
+          year,
+          month,
+          sprint_keys: selected,
+        },
+        organization,
+      )
       navigate(`/projetos/sprints/analise/${created.id}`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível iniciar a análise.')

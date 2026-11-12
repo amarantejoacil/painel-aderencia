@@ -14,8 +14,22 @@ class CollaboratorBase(BaseModel):
     active: bool = True
 
 
+class CollaboratorAzureSourceOut(BaseModel):
+    id: int
+    connection_id: int
+    organization: str
+    team_project: str
+    azure_unique_name: str | None = None
+
+
+class CollaboratorAzureSourceIn(BaseModel):
+    connection_id: int
+    team_project: str = Field(min_length=1, max_length=200)
+    azure_unique_name: str | None = Field(default=None, max_length=300)
+
+
 class CollaboratorCreate(CollaboratorBase):
-    pass
+    azure_sources: list[CollaboratorAzureSourceIn] = Field(default_factory=list)
 
 
 class CollaboratorUpdate(BaseModel):
@@ -25,6 +39,7 @@ class CollaboratorUpdate(BaseModel):
     end_date: date | None = None
     daily_hours: Decimal | None = Field(default=None, gt=0)
     active: bool | None = None
+    azure_sources: list[CollaboratorAzureSourceIn] | None = None
 
 
 class CollaboratorDismissal(BaseModel):
@@ -34,6 +49,7 @@ class CollaboratorDismissal(BaseModel):
 class CollaboratorOut(CollaboratorBase):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    azure_sources: list[CollaboratorAzureSourceOut] = Field(default_factory=list)
 
 
 ABSENCE_TYPES = "medical_certificate|vacation|day_off|leave|work_release|other"
@@ -139,6 +155,7 @@ class ImportOut(BaseModel):
     reference_month: int | None = None
     source: str = "csv"
     warnings: list[ImportWarning] = []
+    sync_metadata: dict | None = None
 
 
 class AzureDevOpsStatusOut(BaseModel):
@@ -164,6 +181,21 @@ class AzureSyncPreviewAssigneeOut(BaseModel):
     ignored_by_rule: bool = False
 
 
+class AzureDevOpsSyncCollectionOut(BaseModel):
+    organization: str
+    connection_id: int
+    ok: bool
+    tasks_found: int = 0
+    mappable_tasks: int = 0
+    errors: list[str] = Field(default_factory=list)
+    import_mode: str | None = None
+    wiql_queries_count: int | None = None
+    assignee_count: int = 0
+    projects: list[str] = Field(default_factory=list)
+    work_date_field: str | None = None
+    work_date_field_label: str | None = None
+
+
 class AzureDevOpsSyncPreviewOut(BaseModel):
     period_label: str
     year: int
@@ -173,12 +205,14 @@ class AzureDevOpsSyncPreviewOut(BaseModel):
     mapper_ignored_count: int
     assignees: list[AzureSyncPreviewAssigneeOut]
     saved_ignored_assignees: list[str] = Field(default_factory=list)
+    collections: list[AzureDevOpsSyncCollectionOut] = Field(default_factory=list)
 
 
 class AzureDevOpsSyncIn(BaseModel):
     year: int = Field(ge=2000, le=2100)
     month: int = Field(ge=1, le=12)
     ignore_assignee_names: list[str] = Field(default_factory=list)
+    connection_ids: list[int] = Field(default_factory=list)
 
 
 class AzureDevOpsSyncIgnoredOut(BaseModel):
@@ -196,6 +230,7 @@ class AzureDevOpsSyncOut(BaseModel):
     ignored_items: list[AzureDevOpsSyncIgnoredOut] = Field(default_factory=list)
     last_sync_at: datetime
     import_id: int
+    collections: list[AzureDevOpsSyncCollectionOut] = Field(default_factory=list)
 
 
 class AzureDevOpsSettingsOut(BaseModel):
@@ -216,6 +251,77 @@ class AzureDevOpsSettingsUpdate(BaseModel):
     projects: list[str] = Field(min_length=1, max_length=50)
     pat: str | None = Field(default=None, max_length=500)
     pat_expires_at: date | None = None
+
+
+class AzureDevOpsCredentialsUpdate(BaseModel):
+    pat: str | None = Field(default=None, max_length=500)
+    pat_expires_at: date | None = None
+
+
+class ConnectionImportCollaboratorOut(BaseModel):
+    collaborator_id: int
+    name: str
+    team_project: str
+    azure_unique_name: str | None = None
+    azure_wiql_assignee: str | None = None
+
+
+class AzureDevOpsConnectionOut(BaseModel):
+    id: int
+    base_url: str
+    organization: str
+    project: str | None = None
+    projects: list[str] = Field(default_factory=list)
+    sync_enabled: bool = True
+    is_primary: bool = False
+    configured: bool = False
+    pat_configured: bool = False
+    pat_expires_at: date | None = None
+    last_test_at: datetime | None = None
+    last_test_ok: bool | None = None
+    import_collaborator_mode: str = "all_project"
+    import_collaborators: list[ConnectionImportCollaboratorOut] = Field(default_factory=list)
+
+
+class AzureDevOpsConnectionCreate(BaseModel):
+    base_url: str = Field(min_length=1, max_length=500)
+    organization: str = Field(min_length=1, max_length=200)
+    projects: list[str] = Field(min_length=1, max_length=50)
+    sync_enabled: bool = True
+    is_primary: bool = False
+    import_collaborator_mode: str | None = None
+
+
+class AzureDevOpsConnectionUpdate(BaseModel):
+    base_url: str | None = Field(default=None, min_length=1, max_length=500)
+    organization: str | None = Field(default=None, min_length=1, max_length=200)
+    projects: list[str] | None = Field(default=None, min_length=1, max_length=50)
+    sync_enabled: bool | None = None
+    is_primary: bool | None = None
+    import_collaborator_mode: str | None = None
+
+
+class ConnectionImportCollaboratorIn(BaseModel):
+    collaborator_id: int
+    team_project: str = Field(min_length=1, max_length=200)
+    azure_unique_name: str | None = Field(default=None, max_length=300)
+    azure_wiql_assignee: str | None = Field(default=None, max_length=300)
+
+
+class ConnectionImportCollaboratorsUpdate(BaseModel):
+    import_collaborator_mode: str = Field(min_length=1, max_length=32)
+    collaborators: list[ConnectionImportCollaboratorIn] = Field(default_factory=list)
+
+
+class ValidateAzureAssigneeIn(BaseModel):
+    collaborator_id: int
+    team_project: str = Field(min_length=1, max_length=200)
+
+
+class ValidateAzureAssigneeOut(BaseModel):
+    display_name: str
+    unique_name: str
+    wiql_literal: str
 
 
 class ProjectTrackingScopeOptionOut(BaseModel):
@@ -285,6 +391,8 @@ class DayTaskOut(BaseModel):
     state: str | None
     project: str | None
     activity_category: str | None = None
+    azure_organization: str | None = None
+    azure_team_project: str | None = None
     azure_url: str | None = None
 
 
@@ -423,6 +531,7 @@ class ProjectScopeOut(BaseModel):
     label: str
     team_project: str
     area_path: str | None = None
+    organization: str | None = None
 
 
 class ProjectOverviewIndicatorsOut(BaseModel):

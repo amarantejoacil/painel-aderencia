@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 from app.models import CalendarException, Collaborator, CollaboratorAbsence
 from app.services.period_observations import build_period_observations_text
@@ -72,7 +73,36 @@ def test_build_period_observations_includes_all_sections() -> None:
     assert "15/09/2026 — Liberação de expediente — Reunião geral" in text
     assert "Davi Monteiro Alves — 12/09/2026 — Prova" in text
     assert "Davi Monteiro Alves — 08/09/2026 a 10/09/2026 — Férias — Férias programadas" in text
-    assert "Alisson de Souza Louly — 20/09/2026 — Atestado médico — Consulta" in text
+    assert (
+        "Alisson de Souza Louly — 20/09/2026 — Atestado médico — Dia integral — Consulta" in text
+    )
+
+
+def test_medical_certificate_shows_half_day_when_excused_hours_partial() -> None:
+    absences = [
+        (
+            CollaboratorAbsence(
+                id=1,
+                collaborator_id=1,
+                type="medical_certificate",
+                start_date=date(2026, 10, 22),
+                end_date=date(2026, 10, 22),
+                note="",
+                excused_hours=Decimal("4"),
+            ),
+            _collaborator("Tayllisy Kristiny Cruz Silva de Oliveira"),
+        ),
+    ]
+    text = build_period_observations_text(
+        year=2026,
+        month=10,
+        calendar_rows=[],
+        absence_rows=absences,
+    )
+    assert (
+        "Tayllisy Kristiny Cruz Silva de Oliveira — 22/10/2026 — Atestado médico — Meio período"
+        in text
+    )
 
 
 def test_build_period_observations_empty_month() -> None:

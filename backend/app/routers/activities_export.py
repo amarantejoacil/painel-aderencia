@@ -11,6 +11,7 @@ from app.services.activities_export import (
     fetch_activities,
 )
 from app.services.analysis_context import load_calendar_exceptions_by_date, load_collaborator_absences
+from app.services.azure_organization_query import azure_organizations_dependency
 
 router = APIRouter(prefix="/activities", tags=["activities"])
 
@@ -20,6 +21,7 @@ def export_activities_excel(
     year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
     collaborator_id: int | None = None,
+    azure_organizations: set[str] | None = Depends(azure_organizations_dependency),
     db: Session = Depends(get_db),
 ) -> Response:
     collaborator: Collaborator | None = None
@@ -28,7 +30,7 @@ def export_activities_excel(
         if not collaborator:
             raise HTTPException(status_code=404, detail="Colaborador não encontrado.")
 
-    activities = fetch_activities(db, year, month, collaborator_id)
+    activities = fetch_activities(db, year, month, collaborator_id, azure_organizations)
     context = ExportContext(
         calendar_by_date=load_calendar_exceptions_by_date(db),
         absences_by_collaborator=load_collaborator_absences(db),

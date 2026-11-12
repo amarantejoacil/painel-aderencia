@@ -6,6 +6,7 @@ import { Card } from '@/components/ui/card'
 import { StatusBadge } from '@/components/StatusBadge'
 import {
   api,
+  type Collaborator,
   type DayResult,
   type InconsistenciesReport,
   type InconsistenciesReportRow,
@@ -27,11 +28,48 @@ import {
   buildCollaboratorIntro,
   type InconsistenciesReportCopySettings,
 } from '@/lib/inconsistenciesReportCopy'
+import { AzureCollectionFilter } from '@/components/AzureCollectionFilter'
+import { useAzureCollectionFilter } from '@/hooks/useAzureCollectionFilter'
+import { appendAzureOrganizations } from '@/lib/azureCollectionFilter'
 import { cn } from '@/lib/utils'
 
 type SelectedIssue = {
   row: InconsistenciesReportRow
   day: DayResult
+}
+
+type KpiKey =
+  | 'collaborators'
+  | 'ok'
+  | 'with_issues'
+  | 'missing'
+  | 'incomplete'
+  | 'excess'
+  | 'open_tasks'
+
+const KPI_TITLES: Record<KpiKey, string> = {
+  collaborators: 'Colaboradores analisados',
+  ok: 'Colaboradores OK',
+  with_issues: 'Com inconsistências',
+  missing: 'Dias sem lançamento',
+  incomplete: 'Dias incompletos',
+  excess: 'Dias excedentes',
+  open_tasks: 'Tasks não concluídas',
+}
+
+function dayIssuesByStatus(
+  rows: InconsistenciesReportRow[],
+  status: 'missing' | 'incomplete' | 'excess',
+): SelectedIssue[] {
+  const items: SelectedIssue[] = []
+  for (const row of rows) {
+    for (const day of row.pending_days) {
+      if (day.status === status) {
+        items.push({ row, day })
+      }
+    }
+  }
+  return items.sort((a, b) => a.day.date.localeCompare(b.day.date))
 }
 
 function periodShort(year: number, month: number): string {
@@ -116,18 +154,39 @@ function issueLine(day: DayResult): string {
   return `${base} — ${hours}`
 }
 
+function parseCollaboratorId(raw: string | null): number | '' {
+  if (!raw) return ''
+  const id = Number(raw)
+  return Number.isFinite(id) && id > 0 ? id : ''
+}
+
 export function InconsistenciesReportPage() {
-  const [params] = useSearchParams()
+  const { value: azureOrganization } = useAzureCollectionFilter()
+  const [params, setSearchParams] = useSearchParams()
   const initial = currentYearMonth()
   const year = Number(params.get('year') ?? initial.year)
   const month = Number(params.get('month') ?? initial.month)
   const [situation, setSituation] = useState<'ok' | 'pending' | ''>('')
   const [issueType, setIssueType] = useState<'missing' | 'incomplete' | 'excess' | ''>('')
+  const [collaboratorId, setCollaboratorId] = useState<number | ''>(() =>
+    parseCollaboratorId(params.get('collaborator_id')),
+  )
+  const [collaborators, setCollaborators] = useState<Collaborator[]>([])
   const [data, setData] = useState<InconsistenciesReport | null>(null)
   const [selected, setSelected] = useState<SelectedIssue | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [copySettings, setCopySettings] = useState<InconsistenciesReportCopySettings | null>(null)
+  const [kpiModal, setKpiModal] = useState<KpiKey | null>(null)
+
+  useEffect(() => {
+    if (!kpiModal) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setKpiModal(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [kpiModal])
 
   useEffect(() => {
     api
@@ -142,6 +201,31 @@ export function InconsistenciesReportPage() {
   }, [])
 
   useEffect(() => {
+    api
+      .listCollaborators()
+      .then((items) =>
+        setCollaborators([...items].sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))),
+      )
+      .catch(() => setCollaborators([]))
+  }, [])
+
+  useEffect(() => {
+    const fromUrl = parseCollaboratorId(params.get('collaborator_id'))
+    setCollaboratorId((current) => (current === fromUrl ? current : fromUrl))
+  }, [params])
+
+  const updateCollaboratorFilter = (value: number | '') => {
+    setCollaboratorId(value)
+    const next = new URLSearchParams(params)
+    if (value === '') {
+      next.delete('collaborator_id')
+    } else {
+      next.set('collaborator_id', String(value))
+    }
+    setSearchParams(next, { replace: true })
+  }
+
+  useEffect(() => {
     setLoading(true)
     setError(null)
     setSelected(null)
@@ -151,11 +235,13 @@ export function InconsistenciesReportPage() {
         month,
         situation: situation || undefined,
         issue_type: issueType || undefined,
+        collaboratorId: collaboratorId === '' ? undefined : collaboratorId,
+        azureOrganization,
       })
       .then(setData)
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false))
-  }, [year, month, situation, issueType])
+  }, [year, month, situation, issueType, collaboratorId, azureOrganization])
 
   const pendingRows = useMemo(() => data?.rows.filter((row) => row.situation === 'pending') ?? [], [data])
   const okRows = useMemo(() => data?.rows.filter((row) => row.situation === 'ok') ?? [], [data])
@@ -164,6 +250,8 @@ export function InconsistenciesReportPage() {
     const query = new URLSearchParams({ year: String(year), month: String(month) })
     if (situation) query.set('situation', situation)
     if (issueType) query.set('issue_type', issueType)
+    if (collaboratorId !== '') query.set('collaborator_id', String(collaboratorId))
+    appendAzureOrganizations(query, azureOrganization)
     window.open(`/api/inconsistencies-report/export?${query}`, '_blank')
   }
 
@@ -186,7 +274,17 @@ export function InconsistenciesReportPage() {
         </Button>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+        <AzureCollectionFilter className="text-sm" />
+        <FilterSelect
+          label="Colaborador"
+          value={collaboratorId === '' ? '' : String(collaboratorId)}
+          onChange={(value) => updateCollaboratorFilter(value === '' ? '' : Number(value))}
+          options={[
+            ['', 'Todos os colaboradores'],
+            ...collaborators.map((item) => [String(item.id), item.name] as [string, string]),
+          ]}
+        />
         <FilterSelect
           label="Situação"
           value={situation}
@@ -216,21 +314,67 @@ export function InconsistenciesReportPage() {
       {!loading && data && (
         <>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            <Metric title="Colaboradores analisados" value={String(data.indicators.collaborators)} />
-            <Metric title="Colaboradores OK" value={String(data.indicators.ok)} accent="ok" />
-            <Metric title="Com inconsistências" value={String(data.indicators.with_issues)} accent="warn" />
-            <Metric title="Dias sem lançamento" value={String(data.indicators.missing)} />
-            <Metric title="Dias incompletos" value={String(data.indicators.incomplete)} />
-            <Metric title="Dias excedentes" value={String(data.indicators.excess)} />
+            <Metric
+              title="Colaboradores analisados"
+              value={String(data.indicators.collaborators)}
+              onClick={() => setKpiModal('collaborators')}
+            />
+            <Metric
+              title="Colaboradores OK"
+              value={String(data.indicators.ok)}
+              accent="ok"
+              onClick={() => setKpiModal('ok')}
+            />
+            <Metric
+              title="Com inconsistências"
+              value={String(data.indicators.with_issues)}
+              accent="warn"
+              onClick={() => setKpiModal('with_issues')}
+            />
+            <Metric
+              title="Dias sem lançamento"
+              value={String(data.indicators.missing)}
+              onClick={() => setKpiModal('missing')}
+            />
+            <Metric
+              title="Dias incompletos"
+              value={String(data.indicators.incomplete)}
+              onClick={() => setKpiModal('incomplete')}
+            />
+            <Metric
+              title="Dias excedentes"
+              value={String(data.indicators.excess)}
+              onClick={() => setKpiModal('excess')}
+            />
             <Metric
               title="Tasks não concluídas"
               value={String(data.indicators.open_tasks ?? 0)}
               accent={data.indicators.open_tasks ? 'warn' : undefined}
+              onClick={() => setKpiModal('open_tasks')}
             />
           </div>
 
+          {kpiModal && (
+            <KpiDetailModal
+              kpi={kpiModal}
+              rows={data.rows}
+              year={year}
+              month={month}
+              onClose={() => setKpiModal(null)}
+              onSelectDay={(issue) => {
+                setSelected(issue)
+                setKpiModal(null)
+              }}
+            />
+          )}
+
           {data.month_schedule && (
-            <MonthSchedulePanel schedule={data.month_schedule} year={year} month={month} />
+            <MonthSchedulePanel
+              schedule={data.month_schedule}
+              year={year}
+              month={month}
+              collaboratorId={collaboratorId === '' ? undefined : collaboratorId}
+            />
           )}
 
           <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
@@ -602,12 +746,35 @@ function MonthSchedulePanel({
   schedule,
   year,
   month,
+  collaboratorId,
 }: {
   schedule: MonthScheduleContext
   year: number
   month: number
+  collaboratorId?: number
 }) {
-  const { summary } = schedule
+  const absences = useMemo(
+    () =>
+      collaboratorId != null
+        ? schedule.absences.filter((row) => row.collaborator_id === collaboratorId)
+        : schedule.absences,
+    [schedule.absences, collaboratorId],
+  )
+
+  const summary = useMemo(() => {
+    if (collaboratorId == null) return schedule.summary
+    return {
+      ...schedule.summary,
+      absences_total: absences.length,
+      medical_certificate: absences.filter((row) => row.type === 'medical_certificate').length,
+      vacation: absences.filter((row) => row.type === 'vacation').length,
+      work_release: absences.filter((row) => row.type === 'work_release').length,
+      day_off: absences.filter((row) => row.type === 'day_off').length,
+      leave: absences.filter((row) => row.type === 'leave').length,
+      other: absences.filter((row) => row.type === 'other').length,
+    }
+  }, [schedule.summary, absences, collaboratorId])
+
   const chips = [
     { label: 'Atestados (períodos)', value: summary.medical_certificate, highlight: summary.medical_certificate > 0 },
     { label: 'Férias', value: summary.vacation },
@@ -676,8 +843,12 @@ function MonthSchedulePanel({
         <div>
           <h4 className="text-sm font-semibold">Ausências e liberações por colaborador</h4>
           <p className="text-xs text-muted">Períodos individuais (atestado, férias, liberação de expediente, etc.).</p>
-          {schedule.absences.length === 0 ? (
-            <p className="mt-2 text-sm text-muted">Nenhuma ausência cadastrada que caia neste mês.</p>
+          {absences.length === 0 ? (
+            <p className="mt-2 text-sm text-muted">
+              {collaboratorId != null
+                ? 'Nenhuma ausência cadastrada para este colaborador neste mês.'
+                : 'Nenhuma ausência cadastrada que caia neste mês.'}
+            </p>
           ) : (
             <Table className="mt-2">
               <thead>
@@ -689,7 +860,7 @@ function MonthSchedulePanel({
                 </tr>
               </thead>
               <tbody>
-                {schedule.absences.map((row) => (
+                {absences.map((row) => (
                   <tr key={row.id}>
                     <Td>
                       <Link className="text-accent hover:underline" to={`/colaboradores/${row.collaborator_id}`}>
@@ -710,18 +881,248 @@ function MonthSchedulePanel({
   )
 }
 
-function Metric({ title, value, accent }: { title: string; value: string; accent?: 'ok' | 'warn' }) {
+function Metric({
+  title,
+  value,
+  accent,
+  onClick,
+}: {
+  title: string
+  value: string
+  accent?: 'ok' | 'warn'
+  onClick?: () => void
+}) {
+  const interactive = Boolean(onClick)
   return (
     <Card
+      role={interactive ? 'button' : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      onClick={onClick}
+      onKeyDown={
+        interactive
+          ? (event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault()
+                onClick?.()
+              }
+            }
+          : undefined
+      }
       className={cn(
         accent === 'ok' && 'bg-emerald-50',
         accent === 'warn' && 'bg-amber-50',
+        interactive &&
+          'cursor-pointer transition-shadow hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
       )}
     >
       <p className="text-xs uppercase tracking-wide text-muted">{title}</p>
       <p className="mt-2 text-2xl font-semibold">{value}</p>
+      {interactive && <p className="mt-2 text-xs text-muted">Clique para ver detalhes</p>}
     </Card>
   )
+}
+
+function KpiDetailModal({
+  kpi,
+  rows,
+  year,
+  month,
+  onClose,
+  onSelectDay,
+}: {
+  kpi: KpiKey
+  rows: InconsistenciesReportRow[]
+  year: number
+  month: number
+  onClose: () => void
+  onSelectDay: (issue: SelectedIssue) => void
+}) {
+  const title = `${KPI_TITLES[kpi]} — ${periodShort(year, month)}`
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onClick={onClose}
+      role="presentation"
+    >
+      <Card
+        className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden p-0"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+          <div>
+            <h3 className="text-lg font-semibold">{title}</h3>
+            <p className="mt-1 text-sm text-muted">Lista consolidada deste indicador no período.</p>
+          </div>
+          <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+            Fechar
+          </Button>
+        </div>
+        <div className="overflow-auto px-5 py-4">
+          <KpiDetailBody kpi={kpi} rows={rows} year={year} month={month} onSelectDay={onSelectDay} />
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+function KpiDetailBody({
+  kpi,
+  rows,
+  year,
+  month,
+  onSelectDay,
+}: {
+  kpi: KpiKey
+  rows: InconsistenciesReportRow[]
+  year: number
+  month: number
+  onSelectDay: (issue: SelectedIssue) => void
+}) {
+  if (kpi === 'collaborators') {
+    if (rows.length === 0) {
+      return <p className="text-sm text-muted">Nenhum colaborador no relatório.</p>
+    }
+    return (
+      <Table>
+        <thead>
+          <tr>
+            <Th>Colaborador</Th>
+            <Th>Situação</Th>
+            <Th>Aderência</Th>
+            <Th>Resumo</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.collaborator.id}>
+              <Td>
+                <Link
+                  className="font-medium text-accent hover:underline"
+                  to={`/colaboradores/${row.collaborator.id}?year=${year}&month=${month}`}
+                >
+                  {row.collaborator.name}
+                </Link>
+              </Td>
+              <Td>{row.situation === 'ok' ? 'OK' : 'Requer revisão'}</Td>
+              <Td>{row.adherence != null ? `${row.adherence}%` : '—'}</Td>
+              <Td className="max-w-md text-sm text-muted">{row.summary_text}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    )
+  }
+
+  if (kpi === 'ok' || kpi === 'with_issues') {
+    const filtered = rows.filter((row) => (kpi === 'ok' ? row.situation === 'ok' : row.situation === 'pending'))
+    if (filtered.length === 0) {
+      return <p className="text-sm text-muted">Nenhum registro neste indicador.</p>
+    }
+    return (
+      <ul className="space-y-3">
+        {filtered.map((row) => (
+          <li key={row.collaborator.id} className="rounded-md border border-line bg-paper/50 p-3">
+            <p className="font-semibold">{row.collaborator.name}</p>
+            <p className="mt-1 text-sm">{row.summary_text}</p>
+            {row.pending_days.length > 0 && (
+              <p className="mt-1 text-xs text-muted">
+                {row.pending_days.length} dia(s) com inconsistência
+              </p>
+            )}
+            {row.open_tasks.length > 0 && (
+              <p className="mt-1 text-xs text-sky-900">
+                {row.open_tasks.length} Task(s) não concluída(s) no Azure
+              </p>
+            )}
+            <Link
+              className="mt-2 inline-block text-sm text-accent hover:underline"
+              to={`/colaboradores/${row.collaborator.id}?year=${year}&month=${month}`}
+            >
+              Ver detalhe completo
+            </Link>
+          </li>
+        ))}
+      </ul>
+    )
+  }
+
+  if (kpi === 'missing' || kpi === 'incomplete' || kpi === 'excess') {
+    const issues = dayIssuesByStatus(rows, kpi)
+    if (issues.length === 0) {
+      return <p className="text-sm text-muted">Nenhum dia nesta categoria.</p>
+    }
+    return (
+      <ul className="space-y-2">
+        {issues.map(({ row, day }) => (
+          <li key={`${row.collaborator.id}-${day.date}`}>
+            <button
+              type="button"
+              className="w-full rounded-md border border-line bg-paper/40 px-3 py-2 text-left text-sm hover:bg-white"
+              onClick={() => onSelectDay({ row, day })}
+            >
+              <span className="font-medium text-ink">{row.collaborator.name}</span>
+              <span className="mt-0.5 block text-muted">{issueLine(day)}</span>
+              <DayTaskLinks day={day} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    )
+  }
+
+  if (kpi === 'open_tasks') {
+    const items: { row: InconsistenciesReportRow; task: InconsistenciesReportRow['open_tasks'][number] }[] =
+      []
+    for (const row of rows) {
+      for (const task of row.open_tasks) {
+        items.push({ row, task })
+      }
+    }
+    if (items.length === 0) {
+      return <p className="text-sm text-muted">Nenhuma Task em aberto no Azure neste período.</p>
+    }
+    return (
+      <Table>
+        <thead>
+          <tr>
+            <Th>Colaborador</Th>
+            <Th>Task</Th>
+            <Th>Data ref.</Th>
+            <Th>Situação Azure</Th>
+            <Th>Horas</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map(({ row, task }) => (
+            <tr key={`${row.collaborator.id}-${task.task_id}-${task.work_date}`}>
+              <Td>{row.collaborator.name}</Td>
+              <Td>
+                {task.azure_url ? (
+                  <a
+                    href={task.azure_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-medium text-accent hover:underline"
+                  >
+                    #{task.task_id}
+                  </a>
+                ) : (
+                  <>#{task.task_id}</>
+                )}
+                <span className="mt-0.5 block text-xs text-muted">{task.title}</span>
+              </Td>
+              <Td>{formatDate(task.work_date)}</Td>
+              <Td>{task.state_label}</Td>
+              <Td>{task.completed_hours != null ? formatHours(task.completed_hours) : '—'}</Td>
+            </tr>
+          ))}
+        </tbody>
+      </Table>
+    )
+  }
+
+  return null
 }
 
 function FilterSelect({

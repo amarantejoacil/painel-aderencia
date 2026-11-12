@@ -445,19 +445,44 @@ def build_evolution(
     }
 
 
+def configured_team_projects_for_organization(db: Session, organization: str) -> list[str]:
+    from app.services.azure_devops_connections import list_connections, resolve_connection_projects
+    from app.services.project_tracking.catalog import configured_team_projects
+
+    target = organization.strip().casefold()
+    for connection in list_connections(db):
+        if connection.organization.strip().casefold() == target:
+            return resolve_connection_projects(connection)
+    return configured_team_projects(db)
+
+
+def ignored_scope_keys_for_organization(db: Session, organization: str) -> list[str]:
+    from app.services.azure_devops_config import get_ignored_project_scope_keys
+    from app.services.azure_devops_connections import (
+        get_connection_ignored_scope_keys,
+        list_connections,
+    )
+
+    target = organization.strip().casefold()
+    for connection in list_connections(db):
+        if connection.organization.strip().casefold() == target:
+            return get_connection_ignored_scope_keys(connection)
+    return get_ignored_project_scope_keys(db)
+
+
 def load_scopes(
     db: Session,
     service: AzureDevOpsService,
     *,
     apply_ignore_filter: bool = True,
+    organization: str | None = None,
 ) -> list[ProjectScope]:
-    from app.services.project_tracking.catalog import configured_team_projects
-    from app.services.azure_devops_config import get_ignored_project_scope_keys
     from app.services.project_tracking.scope_settings import filter_scopes
 
-    projects = configured_team_projects(db)
-    scopes = list_project_scopes(service, projects)
+    org = (organization or service.organization or "").strip()
+    projects = configured_team_projects_for_organization(db, org)
+    scopes = list_project_scopes(service, projects, organization=org)
     if apply_ignore_filter:
-        ignored = set(get_ignored_project_scope_keys(db))
+        ignored = set(ignored_scope_keys_for_organization(db, org))
         scopes = filter_scopes(scopes, ignored)
     return scopes

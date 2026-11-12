@@ -13,7 +13,14 @@ from tests.conftest import TestingSession
 SAMPLE = Path(__file__).resolve().parents[1] / "samples" / "relatorio-contrato-exemplo.csv"
 
 
-def _item(task_id: str, work_date: date, title: str = "Task") -> NormalizedActivity:
+def _item(
+    task_id: str,
+    work_date: date,
+    title: str = "Task",
+    *,
+    azure_organization: str | None = "NucleoIA",
+    azure_team_project: str | None = "Projeto A",
+) -> NormalizedActivity:
     return NormalizedActivity(
         task_id=task_id,
         title=title,
@@ -21,6 +28,8 @@ def _item(task_id: str, work_date: date, title: str = "Task") -> NormalizedActiv
         assignee_name="Ana Souza",
         work_date=work_date,
         source="azure_api",
+        azure_organization=azure_organization,
+        azure_team_project=azure_team_project,
     )
 
 
@@ -48,8 +57,13 @@ def test_persist_azure_merge_is_idempotent(client) -> None:
     db = TestingSession()
     try:
         incoming = [_item("1001", date(2026, 8, 3)), _item("1002", date(2026, 8, 4))]
-        first, stats_first = persist_azure_merge(db, year=2026, month=8, incoming=incoming)
-        second, stats_second = persist_azure_merge(db, year=2026, month=8, incoming=incoming)
+        orgs = {"NucleoIA"}
+        first, stats_first = persist_azure_merge(
+            db, year=2026, month=8, incoming=incoming, synced_organizations=orgs
+        )
+        second, stats_second = persist_azure_merge(
+            db, year=2026, month=8, incoming=incoming, synced_organizations=orgs
+        )
 
         assert stats_first.created == 2
         assert stats_first.updated == 0
@@ -79,12 +93,17 @@ def test_persist_azure_merge_counts_new_tasks_on_resync(client) -> None:
     db = TestingSession()
     try:
         incoming = [_item("2001", date(2026, 9, 2)), _item("2002", date(2026, 9, 3))]
-        _, stats_first = persist_azure_merge(db, year=2026, month=9, incoming=incoming)
+        orgs = {"NucleoIA"}
+        _, stats_first = persist_azure_merge(
+            db, year=2026, month=9, incoming=incoming, synced_organizations=orgs
+        )
         assert stats_first.created == 2
         assert stats_first.updated == 0
 
         incoming_with_new = incoming + [_item("2003", date(2026, 9, 4))]
-        _, stats_second = persist_azure_merge(db, year=2026, month=9, incoming=incoming_with_new)
+        _, stats_second = persist_azure_merge(
+            db, year=2026, month=9, incoming=incoming_with_new, synced_organizations=orgs
+        )
         assert stats_second.created == 1
         assert stats_second.updated == 2
     finally:
@@ -99,9 +118,14 @@ def test_persist_azure_merge_drops_tasks_missing_from_resync(client) -> None:
             _item("4861", day, title="Task A"),
             _item("4864", day, title="Task excluída no Azure"),
         ]
-        persist_azure_merge(db, year=2026, month=10, incoming=incoming_first)
+        orgs = {"NucleoIA"}
+        persist_azure_merge(
+            db, year=2026, month=10, incoming=incoming_first, synced_organizations=orgs
+        )
         incoming_resync = [_item("4861", day, title="Task A")]
-        persist_azure_merge(db, year=2026, month=10, incoming=incoming_resync)
+        persist_azure_merge(
+            db, year=2026, month=10, incoming=incoming_resync, synced_organizations=orgs
+        )
 
         latest = db.scalars(select(ImportBatch).order_by(ImportBatch.imported_at.desc())).first()
         assert latest is not None
@@ -144,7 +168,13 @@ def test_persist_azure_merge_updates_existing_task_from_csv(client) -> None:
             completed_hours=Decimal("4.00"),
             source="azure_api",
         )
-        _, stats = persist_azure_merge(db, year=2026, month=8, incoming=[updated])
+        _, stats = persist_azure_merge(
+            db,
+            year=2026,
+            month=8,
+            incoming=[updated],
+            synced_organizations={"NucleoIA"},
+        )
         assert stats.updated == 1
         assert stats.created == 0
         latest = db.scalars(select(Activity).order_by(Activity.id.desc())).first()
@@ -152,5 +182,51 @@ def test_persist_azure_merge_updates_existing_task_from_csv(client) -> None:
         assert latest.title == "Título atualizado via Azure"
         assert latest.completed_hours == Decimal("4.00")
         assert latest.source == "azure_api"
+    finally:
+        db.close()
+
+
+def test_persist_azure_merge_partial_preserves_other_organization(client) -> None:
+    db = TestingSession()
+    try:
+        day = date(2026, 11, 5)
+        nucleo = _item("9001", day, title="NucleoIA task", azure_organization="NucleoIA")
+        dapi = _item(
+            "9002",
+            day,
+            title="DAPI task",
+            azure_organization="DAPI",
+            azure_team_project="IAA",
+        )
+        persist_azure_merge(
+            db,
+            year=2026,
+            month=11,
+            incoming=[nucleo, dapi],
+            synced_organizations={"NucleoIA", "DAPI"},
+        )
+
+        dapi_resync = _item(
+            "9003",
+            day,
+            title="DAPI only",
+            azure_organization="DAPI",
+            azure_team_project="IAA",
+        )
+        persist_azure_merge(
+            db,
+            year=2026,
+            month=11,
+            incoming=[dapi_resync],
+            synced_organizations={"DAPI"},
+        )
+
+        latest = db.scalars(select(ImportBatch).order_by(ImportBatch.imported_at.desc())).first()
+        assert latest is not None
+        rows = db.scalars(select(Activity).where(Activity.import_id == latest.id)).all()
+        task_ids = {row.task_id for row in rows}
+        assert "9001" in task_ids
+        assert "9003" in task_ids
+        assert "9002" not in task_ids
     finally:
         db.close()

@@ -9,6 +9,7 @@ from app.analysis.engine import (
     analyze_collaborator,
     analyze_team,
 )
+from app.services.analysis_context import filter_collaborator_inputs
 from app.services.monthly_report import (
     SITUATION_OK,
     SITUATION_PENDING,
@@ -112,6 +113,24 @@ def test_report_situation_filter_ok_only() -> None:
     summaries = analyze_team([person(id=1), person(id=2, name="Maria")], [], set(), 2026, 8, TODAY)
     report = build_monthly_report(summaries, 2026, 8, situation=SITUATION_OK)
     assert all(row["situation"] == SITUATION_OK for row in report["rows"])
+
+
+def test_collaborator_filter_limits_analyzed_team() -> None:
+    people = [person(id=1, name="Ana"), person(id=2, name="Bruno")]
+    activities = [task(date(2026, 8, 4), Decimal("8"))]
+    full = analyze_monthly_team(people, activities, set(), 2026, 8, TODAY)
+    one = analyze_monthly_team(
+        filter_collaborator_inputs(people, 2),
+        activities,
+        set(),
+        2026,
+        8,
+        TODAY,
+    )
+    assert full["indicators"]["collaborators"] == 2
+    assert one["indicators"]["collaborators"] == 1
+    assert len(one["rows"]) == 1
+    assert one["rows"][0]["summary"].collaborator.name == "Bruno"
 
 
 def test_vacation_days_not_listed_as_pending() -> None:

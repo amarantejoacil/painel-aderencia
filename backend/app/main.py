@@ -21,6 +21,7 @@ from app.routers import (
     work_releases,
 )
 from app.routers import settings as settings_router
+from app.services.azure_connections_migration import backfill_activity_origins, migrate_connections_from_settings
 from app.services.azure_devops_config import backfill_projects_column, migrate_env_to_db_if_needed
 from app.services.credentials_security import log_startup_security_warnings, reduce_env_pat_exposure
 from app.services.issue_audit.jobs import fail_interrupted_audits
@@ -36,6 +37,8 @@ async def lifespan(_app: FastAPI):
         seed_if_empty(db)
         migrate_env_to_db_if_needed(db)
         backfill_projects_column(db)
+        migrate_connections_from_settings(db)
+        backfill_activity_origins(db)
         reduce_env_pat_exposure(db)
         log_startup_security_warnings(db)
         fail_interrupted_audits(db)

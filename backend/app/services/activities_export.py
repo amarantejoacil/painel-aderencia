@@ -133,6 +133,7 @@ def fetch_activities(
     year: int,
     month: int,
     collaborator_id: int | None = None,
+    azure_organizations: set[str] | None = None,
 ) -> list[Activity]:
     latest = db.scalars(select(ImportBatch).order_by(ImportBatch.imported_at.desc())).first()
     if not latest:
@@ -152,7 +153,12 @@ def fetch_activities(
     )
     if collaborator_id is not None:
         stmt = stmt.where(Activity.collaborator_id == collaborator_id)
-    return list(db.scalars(stmt).unique().all())
+    rows = list(db.scalars(stmt).unique().all())
+    if not azure_organizations:
+        return rows
+    from app.services.azure_organization_filter import activity_row_matches_organization
+
+    return [row for row in rows if activity_row_matches_organization(row, azure_organizations)]
 
 
 def assignee_label(activity: Activity) -> str:

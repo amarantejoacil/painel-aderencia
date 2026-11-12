@@ -6,7 +6,10 @@ import { PeriodObservationsModal } from '@/components/PeriodObservationsModal'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Table, Td, Th } from '@/components/ui/table'
+import { AzureCollectionFilter } from '@/components/AzureCollectionFilter'
+import { useAzureCollectionFilter } from '@/hooks/useAzureCollectionFilter'
 import { api, type Collaborator, type Dashboard } from '@/lib/api'
+import { appendAzureOrganizations } from '@/lib/azureCollectionFilter'
 import { currentYearMonth, formatHours, formatPercent, monthLabel, STATUS_LABEL } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -51,6 +54,7 @@ function computeStrategicIndicators(data: Dashboard): StrategicIndicators {
 }
 
 export function DashboardPage() {
+  const { value: azureOrganization } = useAzureCollectionFilter()
   const initial = currentYearMonth()
   const [year, setYear] = useState(initial.year)
   const [month, setMonth] = useState(initial.month)
@@ -86,11 +90,12 @@ export function DashboardPage() {
         month,
         collaborator_id: collaboratorId ? Number(collaboratorId) : undefined,
         status: status || undefined,
+        azureOrganization,
       })
       .then(setData)
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false))
-  }, [year, month, collaboratorId, status])
+  }, [year, month, collaboratorId, status, azureOrganization])
 
   const indicators = data?.indicators
   const strategic = useMemo(
@@ -119,6 +124,7 @@ export function DashboardPage() {
             onClick={() => {
               const query = new URLSearchParams({ year: String(year), month: String(month) })
               if (collaboratorId) query.set('collaborator_id', collaboratorId)
+              appendAzureOrganizations(query, azureOrganization)
               window.open(`/api/activities/export?${query}`, '_blank')
             }}
           >
@@ -165,7 +171,8 @@ export function DashboardPage() {
         />
       )}
 
-      <div className="grid gap-3 md:grid-cols-4">
+      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
+        <AzureCollectionFilter className="text-sm" />
         <label className="text-sm">
           <span className="mb-1 block text-muted">Mês</span>
           <select

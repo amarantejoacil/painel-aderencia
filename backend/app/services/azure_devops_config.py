@@ -55,6 +55,10 @@ def _ensure_row(db: Session) -> AzureDevOpsSettings:
 
 
 def is_configured(db: Session) -> bool:
+    from app.services.azure_devops_connections import is_any_connection_configured
+
+    if is_any_connection_configured(db):
+        return True
     row = get_settings_row(db)
     projects = resolve_projects(row)
     if row and row.base_url and row.organization and projects and row.encrypted_pat:
@@ -128,7 +132,26 @@ def save_settings(
     row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
     db.refresh(row)
+    _sync_primary_connection_from_settings(db, row, normalized)
     return to_view(row)
+
+
+def _sync_primary_connection_from_settings(
+    db: Session,
+    row: AzureDevOpsSettings,
+    projects: list[str],
+) -> None:
+    from app.services.azure_devops_connections import get_primary_connection
+
+    primary = get_primary_connection(db)
+    if primary is None:
+        return
+    primary.base_url = row.base_url or primary.base_url
+    primary.organization = row.organization or primary.organization
+    primary.projects = projects
+    primary.project = projects[0] if projects else primary.project
+    primary.updated_at = row.updated_at
+    db.commit()
 
 
 def resolve_pat(row: AzureDevOpsSettings | None) -> str | None:
@@ -143,6 +166,15 @@ def resolve_pat(row: AzureDevOpsSettings | None) -> str | None:
 
 
 def build_service(db: Session) -> AzureDevOpsService:
+    from app.services.azure_devops_connections import build_service_for_connection, get_primary_connection
+
+    primary = get_primary_connection(db)
+    if primary is not None:
+        try:
+            return build_service_for_connection(db, primary)
+        except AzureDevOpsConfigError:
+            pass
+
     row = get_settings_row(db)
     pat = resolve_pat(row)
     projects = resolve_projects(row)
@@ -178,6 +210,11 @@ def _should_persist_discovered_field(current: str | None, discovered: str, gener
 
 
 def get_ignored_assignees(db: Session) -> list[str]:
+    from app.services.azure_devops_connections import get_connection_ignored_assignees, get_primary_connection
+
+    primary = get_primary_connection(db)
+    if primary is not None:
+        return get_connection_ignored_assignees(primary)
     row = get_settings_row(db)
     if not row or not row.ignored_assignees:
         return []
@@ -185,14 +222,24 @@ def get_ignored_assignees(db: Session) -> list[str]:
 
 
 def save_ignored_assignees(db: Session, names: list[str]) -> None:
-    row = _ensure_row(db)
+    from app.services.azure_devops_connections import get_primary_connection, save_connection_ignored_assignees
+
+    primary = get_primary_connection(db)
     cleaned = sorted({name.strip() for name in names if name and name.strip()}, key=str.casefold)
+    if primary is not None:
+        save_connection_ignored_assignees(db, primary, cleaned)
+    row = _ensure_row(db)
     row.ignored_assignees = cleaned
     row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
 
 
 def get_ignored_project_scope_keys(db: Session) -> list[str]:
+    from app.services.azure_devops_connections import get_connection_ignored_scope_keys, get_primary_connection
+
+    primary = get_primary_connection(db)
+    if primary is not None:
+        return get_connection_ignored_scope_keys(primary)
     row = get_settings_row(db)
     if not row or not row.ignored_project_scope_keys:
         return []
@@ -208,6 +255,9 @@ def get_ignored_project_scope_keys(db: Session) -> list[str]:
 
 
 def save_ignored_project_scope_keys(db: Session, keys: list[str]) -> list[str]:
+    from app.services.azure_devops_connections import get_primary_connection, save_connection_ignored_scope_keys
+
+    primary = get_primary_connection(db)
     row = _ensure_row(db)
     seen: set[str] = set()
     cleaned: list[str] = []
@@ -217,6 +267,8 @@ def save_ignored_project_scope_keys(db: Session, keys: list[str]) -> list[str]:
             continue
         seen.add(key)
         cleaned.append(key)
+    if primary is not None:
+        save_connection_ignored_scope_keys(db, primary, cleaned)
     row.ignored_project_scope_keys = cleaned
     row.updated_at = datetime.now(timezone.utc).replace(tzinfo=None)
     db.commit()
@@ -224,6 +276,12 @@ def save_ignored_project_scope_keys(db: Session, keys: list[str]) -> list[str]:
 
 
 def persist_discovered_fields(db: Session, mapping: dict[str, str | None]) -> None:
+    from app.services.azure_devops_connections import get_primary_connection, persist_connection_discovered_fields
+
+    primary = get_primary_connection(db)
+    if primary is not None:
+        persist_connection_discovered_fields(db, primary, mapping)
+
     row = get_settings_row(db)
     if not row:
         return
@@ -231,7 +289,9 @@ def persist_discovered_fields(db: Session, mapping: dict[str, str | None]) -> No
     work_date = (mapping.get("work_date_field") or "").strip()
     activity = (mapping.get("activity_field") or "").strip()
     completed_hours = (mapping.get("completed_hours_field") or "").strip()
-    if work_date and not (row.work_date_field or "").strip():
+    from app.services.azure_devops import should_persist_work_date_field
+
+    if work_date and should_persist_work_date_field(row.work_date_field, work_date):
         row.work_date_field = work_date
         changed = True
     if _should_persist_discovered_field(row.activity_field, activity, GENERIC_ACTIVITY_FIELDS):
@@ -250,6 +310,11 @@ def persist_discovered_fields(db: Session, mapping: dict[str, str | None]) -> No
 
 
 def record_test_result(db: Session, *, ok: bool) -> None:
+    from app.services.azure_devops_connections import get_primary_connection, record_connection_test_result
+
+    primary = get_primary_connection(db)
+    if primary is not None:
+        record_connection_test_result(db, primary, ok=ok)
     row = _ensure_row(db)
     row.last_test_at = datetime.now(timezone.utc).replace(tzinfo=None)
     row.last_test_ok = ok

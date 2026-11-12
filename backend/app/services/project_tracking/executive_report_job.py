@@ -7,9 +7,9 @@ from app.database import SessionLocal
 from app.models import ExecutiveReport
 from app.services.ai.errors import AiError
 from app.services.ai.service import AiService
-from app.services.azure_devops_config import build_service
+from app.services.azure_devops_connections import build_service_for_organization, get_primary_connection
 from app.services.azure_devops_errors import AzureDevOpsError
-from app.services.project_tracking.catalog import resolve_scope
+from app.services.project_tracking.catalog import organization_from_scope_key, resolve_scope
 from app.services.project_tracking.facade import load_scopes
 from app.services.project_tracking.sprint_ai_collect import collect_sprints
 from app.services.project_tracking.sprint_ai_pack import build_analysis_pack
@@ -80,8 +80,13 @@ def run_executive_report(report_id: int) -> None:
         report.status = "running"
         db.commit()
         try:
-            service = build_service(db)
-            scopes = load_scopes(db, service)
+            scope_key = (report.scope_key or (report.scope_keys or [None])[0]) or ""
+            org = organization_from_scope_key(str(scope_key)) if scope_key else None
+            if not org:
+                primary = get_primary_connection(db)
+                org = primary.organization if primary else ""
+            service = build_service_for_organization(db, org)
+            scopes = load_scopes(db, service, organization=org)
             targets = []
             for key in list(report.scope_keys or []):
                 scope = resolve_scope(scopes, team_project=None, area_path=None, scope_key=key)

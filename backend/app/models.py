@@ -23,6 +23,9 @@ class Collaborator(Base):
     absences: Mapped[list["CollaboratorAbsence"]] = relationship(
         back_populates="collaborator", cascade="all, delete-orphan"
     )
+    azure_sources: Mapped[list["CollaboratorAzureSource"]] = relationship(
+        back_populates="collaborator", cascade="all, delete-orphan"
+    )
 
 
 class CollaboratorAbsence(Base):
@@ -66,6 +69,7 @@ class ImportBatch(Base):
     reference_month: Mapped[int | None] = mapped_column(nullable=True)
     source: Mapped[str] = mapped_column(String(20), default="csv", index=True)
     warnings: Mapped[list] = mapped_column(JSONB, default=list)
+    sync_metadata: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     activities: Mapped[list["Activity"]] = relationship(
         back_populates="import_batch", cascade="all, delete-orphan"
@@ -91,9 +95,65 @@ class Activity(Base):
     project: Mapped[str | None] = mapped_column(String(200), nullable=True)
     activity_category: Mapped[str | None] = mapped_column(String(200), nullable=True)
     source: Mapped[str] = mapped_column(String(20), default="csv", index=True)
+    azure_organization: Mapped[str | None] = mapped_column(String(200), nullable=True, index=True)
+    azure_team_project: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
     import_batch: Mapped[ImportBatch] = relationship(back_populates="activities")
     collaborator: Mapped[Collaborator | None] = relationship(back_populates="activities")
+
+
+class AzureDevOpsConnection(Base):
+    __tablename__ = "azure_devops_connections"
+    __table_args__ = (UniqueConstraint("organization", name="uq_azure_devops_connection_org"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    base_url: Mapped[str] = mapped_column(String(500))
+    organization: Mapped[str] = mapped_column(String(200), index=True)
+    project: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    projects: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    sync_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False)
+    work_date_field: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    activity_field: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    completed_hours_field: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    ignored_assignees: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    ignored_project_scope_keys: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    import_collaborator_mode: Mapped[str] = mapped_column(
+        String(32), default="all_project", server_default="all_project"
+    )
+
+    collaborator_sources: Mapped[list["CollaboratorAzureSource"]] = relationship(
+        back_populates="connection", cascade="all, delete-orphan"
+    )
+
+
+class CollaboratorAzureSource(Base):
+    __tablename__ = "collaborator_azure_sources"
+    __table_args__ = (
+        UniqueConstraint(
+            "collaborator_id",
+            "connection_id",
+            "team_project",
+            name="uq_collaborator_azure_source",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    collaborator_id: Mapped[int] = mapped_column(
+        ForeignKey("collaborators.id", ondelete="CASCADE"), index=True
+    )
+    connection_id: Mapped[int] = mapped_column(
+        ForeignKey("azure_devops_connections.id", ondelete="CASCADE"), index=True
+    )
+    team_project: Mapped[str] = mapped_column(String(200))
+    azure_unique_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    azure_wiql_assignee: Mapped[str | None] = mapped_column(String(300), nullable=True)
+
+    collaborator: Mapped[Collaborator] = relationship(back_populates="azure_sources")
+    connection: Mapped[AzureDevOpsConnection] = relationship(back_populates="collaborator_sources")
 
 
 class AzureDevOpsSettings(Base):

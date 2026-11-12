@@ -7,6 +7,7 @@ from app.analysis.engine import AbsenceInput, ActivityInput, CollaboratorInput, 
 from app.models import Activity, CalendarException, Collaborator, CollaboratorAbsence, ImportBatch
 from app.services.azure_devops_config import get_ignored_assignees
 from app.services.azure_state_labels import is_azure_state_removed
+from app.services.azure_organization_filter import activity_matches_organization
 from app.services.csv_parser import normalize_name
 
 
@@ -22,26 +23,36 @@ def to_collaborator_input(item: Collaborator) -> CollaboratorInput:
     )
 
 
-def load_activity_inputs(db: Session) -> list[ActivityInput]:
+def load_activity_inputs(
+    db: Session,
+    azure_organizations: set[str] | None = None,
+) -> list[ActivityInput]:
     latest = db.scalars(select(ImportBatch).order_by(ImportBatch.imported_at.desc())).first()
     if not latest:
         return []
     rows = db.scalars(select(Activity).where(Activity.import_id == latest.id)).all()
-    return [
-        ActivityInput(
-            task_id=row.task_id,
-            title=row.title,
-            collaborator_id=row.collaborator_id,
-            work_date=row.work_date,
-            completed_hours=row.completed_hours,
-            estimated_hours=row.estimated_hours,
-            state=row.state,
-            project=row.project,
-            activity_category=row.activity_category,
+    result: list[ActivityInput] = []
+    for row in rows:
+        if is_azure_state_removed(row.state):
+            continue
+        if not activity_matches_organization(row.azure_organization, azure_organizations):
+            continue
+        result.append(
+            ActivityInput(
+                task_id=row.task_id,
+                title=row.title,
+                collaborator_id=row.collaborator_id,
+                work_date=row.work_date,
+                completed_hours=row.completed_hours,
+                estimated_hours=row.estimated_hours,
+                state=row.state,
+                project=row.project,
+                activity_category=row.activity_category,
+                azure_organization=row.azure_organization,
+                azure_team_project=row.azure_team_project,
+            )
         )
-        for row in rows
-        if not is_azure_state_removed(row.state)
-    ]
+    return result
 
 
 def load_exception_dates(db: Session) -> set[date]:
@@ -62,6 +73,15 @@ def load_collaborator_inputs(db: Session) -> list[CollaboratorInput]:
         if normalize_name(item.azure_name) not in ignored and normalize_name(item.name) not in ignored
     ]
     return [to_collaborator_input(item) for item in eligible]
+
+
+def filter_collaborator_inputs(
+    collaborators: list[CollaboratorInput],
+    collaborator_id: int | None,
+) -> list[CollaboratorInput]:
+    if collaborator_id is None:
+        return collaborators
+    return [item for item in collaborators if item.id == collaborator_id]
 
 
 def _expand_absence_dates(start: date, end: date) -> list[date]:

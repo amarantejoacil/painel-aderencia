@@ -16,7 +16,13 @@ from app.services.project_tracking.sprint_ai_schema import (
 
 
 def _scope(key: str, project: str, area: str | None) -> ProjectScope:
-    return ProjectScope(key=key, label=area or project, team_project=project, area_path=area)
+    return ProjectScope(
+        key=key,
+        label=area or project,
+        team_project=project,
+        area_path=area,
+        organization="NucleoIA",
+    )
 
 
 def test_sprint_analysis_prompt_stays_two_paragraphs() -> None:

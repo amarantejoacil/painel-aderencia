@@ -20,11 +20,13 @@ from app.services.azure_devops_config import get_settings_row
 from app.services.azure_work_item_url import resolve_work_item_url
 from app.services.day_launch_verification import verify_day_launch
 from app.services.analysis_context import (
+    filter_collaborator_inputs,
     load_activity_inputs,
     load_collaborator_absences,
     load_collaborator_inputs,
     load_exception_dates,
 )
+from app.services.azure_organization_query import azure_organizations_dependency
 from app.services.month_schedule_context import build_month_schedule_context
 from app.services.monthly_report import analyze_monthly_team
 
@@ -43,13 +45,30 @@ def _task_url(
     organization: str | None,
     project: str | None,
     task_id: str,
+    *,
+    team_project: str | None = None,
 ) -> str | None:
+    url_project = team_project or project
+    if url_project and "\\" in url_project:
+        url_project = url_project.split("\\", 1)[0].strip()
     return resolve_work_item_url(
         base_url=base_url,
         organization=organization,
-        team_project=project,
+        team_project=url_project,
         task_id=task_id,
     )
+
+
+def _task_link(
+    base_url: str | None,
+    default_organization: str | None,
+    task,
+    task_id: str,
+) -> str | None:
+    org = getattr(task, "azure_organization", None) or default_organization
+    team = getattr(task, "azure_team_project", None)
+    project = getattr(task, "project", None)
+    return _task_url(base_url, org, project, task_id, team_project=team)
 
 
 def _day_out(
@@ -67,7 +86,12 @@ def _day_out(
             verification_tasks.append(
                 DayLaunchVerificationTaskOut(
                     **task,
-                    azure_url=_task_url(base_url, organization, task.get("project"), task["task_id"]),
+                    azure_url=_task_url(
+                        base_url,
+                        organization,
+                        task.get("project"),
+                        task["task_id"],
+                    ),
                 )
             )
         verification = DayLaunchVerificationOut(
@@ -95,7 +119,7 @@ def _day_out(
                 state=task.state,
                 project=task.project,
                 activity_category=task.activity_category,
-                azure_url=_task_url(base_url, organization, task.project, task.task_id),
+                azure_url=_task_link(base_url, organization, task, task.task_id),
             )
             for task in day.tasks
         ],
@@ -151,11 +175,14 @@ def get_inconsistencies_report(
     month: int = Query(..., ge=1, le=12),
     situation: str | None = Query(default=None, pattern="^(ok|pending)$"),
     issue_type: str | None = Query(default=None, pattern="^(missing|incomplete|excess)$"),
+    collaborator_id: int | None = Query(default=None, ge=1),
+    azure_organizations: set[str] | None = Depends(azure_organizations_dependency),
     db: Session = Depends(get_db),
 ) -> MonthlyReportOut:
+    collaborators = filter_collaborator_inputs(load_collaborator_inputs(db), collaborator_id)
     report = analyze_monthly_team(
-        load_collaborator_inputs(db),
-        load_activity_inputs(db),
+        collaborators,
+        load_activity_inputs(db, azure_organizations),
         load_exception_dates(db),
         year,
         month,
@@ -181,11 +208,14 @@ def export_inconsistencies_report(
     month: int = Query(..., ge=1, le=12),
     situation: str | None = Query(default=None, pattern="^(ok|pending)$"),
     issue_type: str | None = Query(default=None, pattern="^(missing|incomplete|excess)$"),
+    collaborator_id: int | None = Query(default=None, ge=1),
+    azure_organizations: set[str] | None = Depends(azure_organizations_dependency),
     db: Session = Depends(get_db),
 ) -> Response:
+    collaborators = filter_collaborator_inputs(load_collaborator_inputs(db), collaborator_id)
     report = analyze_monthly_team(
-        load_collaborator_inputs(db),
-        load_activity_inputs(db),
+        collaborators,
+        load_activity_inputs(db, azure_organizations),
         load_exception_dates(db),
         year,
         month,

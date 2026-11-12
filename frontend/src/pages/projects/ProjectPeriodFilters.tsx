@@ -1,5 +1,7 @@
 import { useMemo } from 'react'
+import { AzureCollectionFilter } from '@/components/AzureCollectionFilter'
 import { Label } from '@/components/ui/label'
+import { useProjectAzureOrganization } from '@/hooks/useProjectAzureOrganization'
 import type { ProjectScope } from '@/lib/api'
 import { monthLabel } from '@/lib/format'
 
@@ -34,6 +36,8 @@ export function ProjectPeriodFilters({
     () => (areaScopesOnly ? scopes.filter((scope) => scope.area_path) : scopes),
     [scopes, areaScopesOnly],
   )
+  const { collectionFilter, setCollectionFilter } = useProjectAzureOrganization()
+
   const months = useMemo(
     () =>
       Array.from({ length: 12 }, (_, index) => ({
@@ -48,10 +52,16 @@ export function ProjectPeriodFilters({
     return [current - 1, current, current + 1]
   }, [])
 
+  const gridClass = hideScope ? 'md:grid-cols-3' : 'md:grid-cols-2 lg:grid-cols-4'
+
   return (
-    <div
-      className={`grid gap-4 rounded-xl border border-line bg-card p-4 ${hideScope ? 'md:grid-cols-2' : 'md:grid-cols-3'}`}
-    >
+    <div className={`grid gap-4 rounded-xl border border-line bg-card p-4 ${gridClass}`}>
+      <AzureCollectionFilter
+        className="text-sm"
+        value={collectionFilter}
+        onChange={setCollectionFilter}
+        hideAllOption
+      />
       {hideScope ? null : (
         <div>
           <Label htmlFor="project-scope">Projeto / área</Label>

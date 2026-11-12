@@ -51,9 +51,9 @@ def _parse_azure_hours(raw: Any) -> Decimal | None:
         return None
 
 
-def _format_assignee(raw: Any) -> tuple[str, str]:
+def _format_assignee(raw: Any) -> tuple[str, str, str | None]:
     if raw is None:
-        return ("", "")
+        return ("", "", None)
     if isinstance(raw, dict):
         display = str(raw.get("displayName") or "").strip()
         unique = str(raw.get("uniqueName") or "").strip()
@@ -61,9 +61,9 @@ def _format_assignee(raw: Any) -> tuple[str, str]:
             azure_assignee = f"{display} <{unique}>"
         else:
             azure_assignee = display or unique
-        return azure_assignee, extract_assignee_name(azure_assignee)
+        return azure_assignee, extract_assignee_name(azure_assignee), unique or None
     text = str(raw).strip()
-    return text, extract_assignee_name(text)
+    return text, extract_assignee_name(text), None
 
 
 def _field_value(fields: dict[str, Any], name: str) -> Any:
@@ -148,11 +148,17 @@ def map_work_item(
     if work_date is None:
         return None, "Data de referência ausente ou inválida."
 
-    azure_assignee, assignee_name = _format_assignee(_field_value(fields, "System.AssignedTo"))
+    azure_assignee, assignee_name, assignee_unique = _format_assignee(
+        _field_value(fields, "System.AssignedTo")
+    )
     if not assignee_name:
         return None, "Responsável (Assigned To) ausente ou inválido."
 
     activity_category = _resolve_activity_category(fields, activity_field)
+    team_project = str(_field_value(fields, "System.TeamProject") or "").strip() or None
+    area_or_project = str(
+        _field_value(fields, "System.AreaPath") or _field_value(fields, "System.TeamProject") or ""
+    ).strip() or None
 
     activity = NormalizedActivity(
         task_id=str(task_id_raw),
@@ -164,10 +170,11 @@ def map_work_item(
         completed_hours=_resolve_completed_hours(fields, completed_hours_field),
         estimated_hours=_resolve_estimated_hours(fields),
         state=state_text,
-        project=str(_field_value(fields, "System.AreaPath") or _field_value(fields, "System.TeamProject") or "").strip()
-        or None,
+        project=area_or_project,
         activity_category=activity_category,
         source="azure_api",
+        azure_team_project=team_project,
+        assignee_unique_name=assignee_unique,
     )
     return activity, None
 
@@ -178,6 +185,7 @@ def map_work_items(
     work_date_field: str,
     activity_field: str | None,
     completed_hours_field: str = "Microsoft.VSTS.Scheduling.CompletedWork",
+    azure_organization: str | None = None,
 ) -> tuple[list[NormalizedActivity], list[SyncIgnoredItem]]:
     mapped: list[NormalizedActivity] = []
     ignored: list[SyncIgnoredItem] = []
@@ -203,5 +211,7 @@ def map_work_items(
                 )
             )
             continue
+        if azure_organization:
+            normalized.azure_organization = azure_organization
         mapped.append(normalized)
     return mapped, ignored

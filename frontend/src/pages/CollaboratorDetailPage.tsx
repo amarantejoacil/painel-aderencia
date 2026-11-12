@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { StatusBadge } from '@/components/StatusBadge'
 import { Button } from '@/components/ui/button'
@@ -6,7 +6,14 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, Td, Th } from '@/components/ui/table'
-import { api, type CollaboratorAbsence, type CollaboratorAnalysis, type DayResult, type DayTask } from '@/lib/api'
+import {
+  api,
+  type CollaboratorAbsence,
+  type CollaboratorAnalysis,
+  type CollaboratorSummary,
+  type DayResult,
+  type DayTask,
+} from '@/lib/api'
 import {
   ABSENCE_TYPE_LABEL,
   currentYearMonth,
@@ -18,9 +25,12 @@ import {
   formatDateWithWeekday,
   formatHours,
   formatPercent,
+  dayStatusLabel,
   isWeekendDate,
   monthLabel,
 } from '@/lib/format'
+import { AzureCollectionFilter } from '@/components/AzureCollectionFilter'
+import { useAzureCollectionFilter } from '@/hooks/useAzureCollectionFilter'
 import { cn } from '@/lib/utils'
 
 const EMPTY_ABSENCE: {
@@ -33,6 +43,320 @@ const EMPTY_ABSENCE: {
   start_date: '',
   end_date: '',
   note: '',
+}
+
+type CollaboratorKpiKey =
+  | 'hours_expected'
+  | 'hours_executed'
+  | 'hours_adherence'
+  | 'regular'
+  | 'missing'
+  | 'incomplete'
+  | 'excess'
+  | 'pending'
+  | 'day_adherence'
+  | 'justified_absence'
+  | 'not_required'
+
+const KPI_TITLES: Record<CollaboratorKpiKey, string> = {
+  hours_expected: 'Horas esperadas — dias com cobrança',
+  hours_executed: 'Horas executadas — por dia',
+  hours_adherence: 'Aderência de horas — lançamentos do período',
+  regular: 'Dias regulares',
+  missing: 'Dias sem lançamento',
+  incomplete: 'Dias incompletos',
+  excess: 'Dias excedentes',
+  pending: 'Dias com pendência',
+  day_adherence: 'Dias úteis obrigatórios',
+  justified_absence: 'Ausências justificadas',
+  not_required: 'Dias não exigidos',
+}
+
+const PENDING_STATUSES = new Set(['missing', 'incomplete', 'excess'])
+const MANDATORY_STATUSES = new Set(['regular', 'incomplete', 'missing', 'excess'])
+
+function daysForKpi(key: CollaboratorKpiKey, days: DayResult[]): DayResult[] {
+  const sorted = [...days].sort((a, b) => a.date.localeCompare(b.date))
+  switch (key) {
+    case 'hours_expected':
+    case 'hours_executed':
+    case 'hours_adherence':
+      return sorted.filter((day) => Number(day.expected) > 0)
+    case 'regular':
+      return sorted.filter((day) => day.status === 'regular')
+    case 'missing':
+      return sorted.filter((day) => day.status === 'missing')
+    case 'incomplete':
+      return sorted.filter((day) => day.status === 'incomplete')
+    case 'excess':
+      return sorted.filter((day) => day.status === 'excess')
+    case 'pending':
+      return sorted.filter((day) => PENDING_STATUSES.has(day.status))
+    case 'day_adherence':
+      return sorted.filter((day) => MANDATORY_STATUSES.has(day.status))
+    case 'justified_absence':
+      return sorted.filter((day) => day.status === 'justified_absence')
+    case 'not_required':
+      return sorted.filter((day) => day.status === 'not_required')
+    default:
+      return []
+  }
+}
+
+function CollaboratorKpiSection({
+  summary,
+  onOpenKpi,
+}: {
+  summary: CollaboratorSummary
+  onOpenKpi: (key: CollaboratorKpiKey) => void
+}) {
+  const mandatoryDays = summary.regular + summary.incomplete + summary.missing + summary.excess
+  const pendingDays = summary.missing + summary.incomplete + summary.excess
+  const dayAdherence = mandatoryDays > 0 ? (summary.regular / mandatoryDays) * 100 : 100
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-xs font-medium uppercase tracking-wide text-muted">Horas no período</p>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <KpiCard
+            title="Esperado"
+            value={formatHours(summary.expected)}
+            onClick={() => onOpenKpi('hours_expected')}
+          />
+          <KpiCard
+            title="Executado"
+            value={formatHours(summary.executed)}
+            onClick={() => onOpenKpi('hours_executed')}
+          />
+          <KpiCard
+            title="Aderência de horas"
+            value={formatPercent(summary.adherence)}
+            accent
+            onClick={() => onOpenKpi('hours_adherence')}
+          />
+        </div>
+      </div>
+
+      <div>
+        <p className="text-xs font-medium uppercase tracking-wide text-muted">Situação dos dias úteis obrigatórios</p>
+        <p className="mt-0.5 text-sm text-muted">
+          {mandatoryDays} dia(s) com exigência de lançamento no período. Clique em um indicador para ver os dias.
+        </p>
+        <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <KpiCard
+            title="Dias regulares"
+            value={String(summary.regular)}
+            hint="Carga do dia atendida"
+            ok={summary.regular > 0 && pendingDays === 0}
+            onClick={() => onOpenKpi('regular')}
+          />
+          <KpiCard
+            title="Sem lançamento"
+            value={String(summary.missing)}
+            hint="Nenhuma Task na importação"
+            warn={summary.missing > 0}
+            onClick={() => onOpenKpi('missing')}
+          />
+          <KpiCard
+            title="Incompletos"
+            value={String(summary.incomplete)}
+            hint="Horas abaixo do esperado"
+            warn={summary.incomplete > 0}
+            onClick={() => onOpenKpi('incomplete')}
+          />
+          <KpiCard
+            title="Excedentes"
+            value={String(summary.excess)}
+            hint="Horas acima da carga"
+            warn={summary.excess > 0}
+            onClick={() => onOpenKpi('excess')}
+          />
+          <KpiCard
+            title="Dias com pendência"
+            value={String(pendingDays)}
+            hint="Sem lançamento, incompleto ou excedente"
+            warn={pendingDays > 0}
+            onClick={() => onOpenKpi('pending')}
+          />
+          <KpiCard
+            title="Aderência de dias"
+            value={formatPercent(dayAdherence)}
+            accent={pendingDays === 0}
+            onClick={() => onOpenKpi('day_adherence')}
+          />
+          <KpiCard
+            title="Ausências justificadas"
+            value={String(summary.justified_absence)}
+            hint="Cadastro de ausência ou calendário"
+            onClick={() => onOpenKpi('justified_absence')}
+          />
+          <KpiCard
+            title="Dias não exigidos"
+            value={String(summary.not_required)}
+            hint="Fim de semana, antes da entrada, feriado, etc."
+            muted
+            onClick={() => onOpenKpi('not_required')}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function KpiCard({
+  title,
+  value,
+  hint,
+  accent,
+  warn,
+  ok,
+  muted,
+  onClick,
+}: {
+  title: string
+  value: string
+  hint?: string
+  accent?: boolean
+  warn?: boolean
+  ok?: boolean
+  muted?: boolean
+  onClick?: () => void
+}) {
+  const interactive = Boolean(onClick)
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (!onClick) return
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      onClick()
+    }
+  }
+  return (
+    <Card
+      role={interactive ? 'button' : undefined}
+      tabIndex={interactive ? 0 : undefined}
+      className={cn(
+        interactive &&
+          'cursor-pointer transition-shadow hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent',
+        accent && 'bg-accent-soft',
+        warn && 'border-amber-200 bg-amber-50/60',
+        ok && 'border-emerald-200 bg-emerald-50/50',
+        muted && 'border-line bg-paper',
+      )}
+      onClick={onClick}
+      onKeyDown={handleKeyDown}
+    >
+      <p className="text-xs uppercase text-muted">{title}</p>
+      <p className="mt-1 text-xl font-semibold">{value}</p>
+      {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
+    </Card>
+  )
+}
+
+function CollaboratorKpiModal({
+  kpi,
+  days,
+  year,
+  month,
+  endDate,
+  onClose,
+  onPickDay,
+}: {
+  kpi: CollaboratorKpiKey
+  days: DayResult[]
+  year: number
+  month: number
+  endDate: string | null | undefined
+  onClose: () => void
+  onPickDay: (day: DayResult) => void
+}) {
+  const rows = useMemo(() => daysForKpi(kpi, days), [kpi, days])
+
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      onClick={onClose}
+      role="presentation"
+    >
+      <Card
+        className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden p-0"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-line px-5 py-4">
+          <div>
+            <h3 className="text-lg font-semibold">
+              {KPI_TITLES[kpi]} — {monthLabel(year, month)}
+            </h3>
+            <p className="mt-1 text-sm text-muted">
+              {rows.length} registro{rows.length === 1 ? '' : 's'}. Clique em uma linha para ver as Tasks no painel.
+            </p>
+          </div>
+          <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+            Fechar
+          </Button>
+        </div>
+        <div className="overflow-auto px-5 py-4">
+          {rows.length === 0 ? (
+            <p className="text-sm text-muted">Nenhum registro neste indicador para o período.</p>
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Data</Th>
+                  <Th className="text-right">Esperado</Th>
+                  <Th className="text-right">Executado</Th>
+                  <Th className="text-right">Diferença</Th>
+                  <Th>Situação</Th>
+                  <Th>Tasks</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((day) => (
+                  <tr
+                    key={day.date}
+                    className="cursor-pointer hover:bg-paper/80"
+                    onClick={() => {
+                      onPickDay(day)
+                      onClose()
+                    }}
+                  >
+                    <Td className="font-medium">{formatDateWithWeekday(day.date)}</Td>
+                    <Td className="text-right">{formatHours(day.expected)}</Td>
+                    <Td className="text-right">{formatHours(day.executed)}</Td>
+                    <Td className="text-right">
+                      {Number(day.difference) > 0 ? '+' : ''}
+                      {formatHours(day.difference)}
+                    </Td>
+                    <Td>
+                      <StatusBadge
+                        status={day.status}
+                        absenceType={day.absence_type}
+                        dayDate={day.date}
+                        endDate={endDate}
+                      />
+                    </Td>
+                    <Td className="text-sm text-muted">
+                      {day.task_count > 0
+                        ? `${day.task_count} · ${formatDayTaskStatuses(day.tasks)}`
+                        : dayStatusLabel(day.status, day.absence_type)}
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+        </div>
+      </Card>
+    </div>
+  )
 }
 
 function formatDayTaskStatuses(tasks: DayTask[]): string {
@@ -49,13 +373,15 @@ function formatDayTaskStatuses(tasks: DayTask[]): string {
 }
 
 export function CollaboratorDetailPage() {
+  const { value: azureOrganization } = useAzureCollectionFilter()
   const { id } = useParams()
-  const [params] = useSearchParams()
-  const initial = currentYearMonth()
-  const year = Number(params.get('year') ?? initial.year)
-  const month = Number(params.get('month') ?? initial.month)
+  const [params, setSearchParams] = useSearchParams()
+  const defaultPeriod = currentYearMonth()
+  const year = Number(params.get('year') ?? defaultPeriod.year)
+  const month = Number(params.get('month') ?? defaultPeriod.month)
   const collaboratorId = Number(id)
   const [data, setData] = useState<CollaboratorAnalysis | null>(null)
+  const [kpiModal, setKpiModal] = useState<CollaboratorKpiKey | null>(null)
   const [absences, setAbsences] = useState<CollaboratorAbsence[]>([])
   const [form, setForm] = useState(EMPTY_ABSENCE)
   const [singleDayAbsence, setSingleDayAbsence] = useState(false)
@@ -68,11 +394,44 @@ export function CollaboratorDetailPage() {
   const [absenceError, setAbsenceError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
+  const months = useMemo(
+    () =>
+      Array.from({ length: 12 }, (_, index) => ({
+        value: index + 1,
+        label: new Date(2000, index, 1).toLocaleDateString('pt-BR', { month: 'long' }),
+      })),
+    [],
+  )
+
+  const yearOptions = useMemo(() => {
+    const center = defaultPeriod.year
+    return [center - 1, center, center + 1]
+  }, [defaultPeriod.year])
+
+  useEffect(() => {
+    if (!params.get('year') || !params.get('month')) {
+      const next = new URLSearchParams(params)
+      next.set('year', String(defaultPeriod.year))
+      next.set('month', String(defaultPeriod.month))
+      setSearchParams(next, { replace: true })
+    }
+  }, [defaultPeriod.month, defaultPeriod.year, params, setSearchParams])
+
+  const updatePeriod = (nextYear: number, nextMonth: number) => {
+    const next = new URLSearchParams(params)
+    next.set('year', String(nextYear))
+    next.set('month', String(nextMonth))
+    setSearchParams(next, { replace: true })
+  }
+
   const load = useCallback(() => {
     if (!id) return
     setLoading(true)
     setError(null)
-    Promise.all([api.analysis(collaboratorId, year, month), api.listAbsences(collaboratorId)])
+    Promise.all([
+      api.analysis(collaboratorId, year, month, azureOrganization),
+      api.listAbsences(collaboratorId),
+    ])
       .then(([result, absenceRows]) => {
         setData(result)
         setAbsences(absenceRows)
@@ -80,7 +439,7 @@ export function CollaboratorDetailPage() {
       })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false))
-  }, [collaboratorId, id, month, year])
+  }, [collaboratorId, id, month, year, azureOrganization])
 
   useEffect(load, [load])
 
@@ -193,7 +552,8 @@ export function CollaboratorDetailPage() {
 
   return (
     <div className="space-y-6">
-      <div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
         <Link to={`/?year=${year}&month=${month}`} className="text-sm text-accent hover:underline">
           ← Voltar ao dashboard
         </Link>
@@ -215,26 +575,55 @@ export function CollaboratorDetailPage() {
             colaborador.
           </p>
         )}
+        </div>
+        <div className="flex w-full max-w-md flex-col gap-3 sm:items-stretch">
+          <AzureCollectionFilter className="text-sm" />
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-sm">
+              <span className="mb-1 block text-muted">Mês</span>
+              <select
+                className="h-10 w-full rounded-md border border-line bg-white px-3"
+                value={month}
+                onChange={(event) => updatePeriod(year, Number(event.target.value))}
+              >
+                {months.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm">
+              <span className="mb-1 block text-muted">Ano</span>
+              <select
+                className="h-10 w-full rounded-md border border-line bg-white px-3"
+                value={year}
+                onChange={(event) => updatePeriod(Number(event.target.value), month)}
+              >
+                {yearOptions.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <p className="text-xs uppercase text-muted">Esperado</p>
-          <p className="mt-1 text-xl font-semibold">{formatHours(summary.expected)}</p>
-        </Card>
-        <Card>
-          <p className="text-xs uppercase text-muted">Executado</p>
-          <p className="mt-1 text-xl font-semibold">{formatHours(summary.executed)}</p>
-        </Card>
-        <Card className="bg-accent-soft">
-          <p className="text-xs uppercase text-muted">Aderência de Horas</p>
-          <p className="mt-1 text-xl font-semibold">{formatPercent(summary.adherence)}</p>
-        </Card>
-        <Card>
-          <p className="text-xs uppercase text-muted">Pendências</p>
-          <p className="mt-1 text-xl font-semibold">{summary.missing + summary.incomplete} dias</p>
-        </Card>
-      </div>
+      {kpiModal && (
+        <CollaboratorKpiModal
+          kpi={kpiModal}
+          days={data.days}
+          year={year}
+          month={month}
+          endDate={summary.collaborator.end_date}
+          onClose={() => setKpiModal(null)}
+          onPickDay={setSelected}
+        />
+      )}
+
+      <CollaboratorKpiSection summary={summary} onOpenKpi={setKpiModal} />
 
       <Card>
         <h3 className="text-lg font-semibold">Ausências / Exceções</h3>

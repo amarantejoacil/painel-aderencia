@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, Td, Th } from '@/components/ui/table'
 import { api, type CalendarException, type Collaborator } from '@/lib/api'
+import { CollectionFilterScopeBanner } from '@/components/CollectionFilterScopeBanner'
 import { EXCEPTION_LABEL, formatDate } from '@/lib/format'
 
 const EMPTY_FORM = {
@@ -126,6 +127,7 @@ export function CalendarPage() {
 
   return (
     <div className="space-y-6">
+      <CollectionFilterScopeBanner />
       <div>
         <h2 className="text-2xl font-semibold">Calendário e liberações</h2>
         <p className="mt-1 text-sm text-muted">

@@ -17,6 +17,7 @@ import {
   type SprintRef,
 } from '@/lib/api'
 import { buildBriefingPlainText, normalizeSprintAnalysisResult } from '@/lib/sprintAnalysisResult'
+import { useProjectAzureOrganization } from '@/hooks/useProjectAzureOrganization'
 import { currentYearMonth, formatDate, formatDateTime } from '@/lib/format'
 
 const REPORT_TYPES: Array<{ id: ProjectReportType; label: string; hint: string }> = [
@@ -49,6 +50,7 @@ const SPRINT_STATUS: Record<string, string> = {
 }
 
 export function ReportsPage() {
+  const { organization } = useProjectAzureOrganization()
   const initial = currentYearMonth()
   const [, setSearchParams] = useSearchParams()
   const [reportType, setReportType] = useState<ProjectReportType>('monthly')
@@ -85,11 +87,12 @@ export function ReportsPage() {
   const sprintQueryKey = sprintMode && canLoadScope && month >= 1 ? `${year}|${month}|${scopeKey}` : ''
 
   useEffect(() => {
+    setScopeKey('')
     api
-      .listProjectScopes()
+      .listProjectScopes(organization)
       .then(setScopes)
       .catch((err: Error) => setError(err.message))
-  }, [])
+  }, [organization])
 
   useEffect(() => {
     api
@@ -125,7 +128,7 @@ export function ReportsPage() {
     setSprintsLoading(true)
     setSprintOptions([])
     api
-      .listSprintRefs({ year, month, scope_key: scopeKey })
+      .listSprintRefs({ year, month, scope_key: scopeKey, organization })
       .then((rows) => {
         if (cancelled) return
         setSprintOptions(rows)
@@ -149,7 +152,7 @@ export function ReportsPage() {
     return () => {
       cancelled = true
     }
-  }, [sprintMode, canLoadScope, year, month, scopeKey, sprintQueryKey])
+  }, [sprintMode, canLoadScope, year, month, scopeKey, sprintQueryKey, organization])
 
   useEffect(() => {
     setData(null)
@@ -216,6 +219,7 @@ export function ReportsPage() {
         year,
         month,
         scope_key: consolidated ? undefined : scopeKey,
+        organization,
       })
       .then(setData)
       .catch((err: Error) => setError(err.message))
@@ -229,6 +233,7 @@ export function ReportsPage() {
     scopeKey,
     setSearchParams,
     year,
+    organization,
   ])
 
   const generateWithAi = useCallback(() => {
@@ -241,13 +246,16 @@ export function ReportsPage() {
     setResultMode('ai')
     setData(null)
     api
-      .createExecutiveReport({
-        report_type: reportType,
-        year,
-        month,
-        scope_key: consolidated ? undefined : scopeKey,
-        sprint_keys: sprintMode ? selectedSprintKeys : undefined,
-      })
+      .createExecutiveReport(
+        {
+          report_type: reportType,
+          year,
+          month,
+          scope_key: consolidated ? undefined : scopeKey,
+          sprint_keys: sprintMode ? selectedSprintKeys : undefined,
+        },
+        organization,
+      )
       .then(setAiReport)
       .catch((err: Error) => setError(err.message))
       .finally(() => setAiLoading(false))
@@ -262,6 +270,7 @@ export function ReportsPage() {
     selectedSprintKeys,
     sprintMode,
     year,
+    organization,
   ])
 
   useEffect(() => {

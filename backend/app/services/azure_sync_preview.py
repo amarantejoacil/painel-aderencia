@@ -68,15 +68,23 @@ def fetch_and_map_period(
     *,
     year: int,
     month: int,
+    azure_organization: str | None = None,
+    assignee_literals_by_project: dict[str, list[str]] | None = None,
 ) -> tuple[list[NormalizedActivity], list[SyncIgnoredItem], int, dict]:
     mapping = service.discover_field_mapping()
-    task_ids = service.query_task_ids(year, month)
+    task_ids = service.query_task_ids(
+        year,
+        month,
+        assignee_literals_by_project=assignee_literals_by_project,
+    )
     raw_items = service.fetch_work_items(task_ids)
+    org = azure_organization or getattr(service, "organization", None)
     mapped, mapper_ignored = map_work_items(
         raw_items,
         work_date_field=mapping["work_date_field"] or "",
         activity_field=mapping.get("activity_field"),
         completed_hours_field=mapping.get("completed_hours_field")
         or "Microsoft.VSTS.Scheduling.CompletedWork",
+        azure_organization=org,
     )
     return mapped, mapper_ignored, len(task_ids), mapping

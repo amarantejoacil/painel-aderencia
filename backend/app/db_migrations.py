@@ -17,6 +17,7 @@ def ensure_schema(engine: Engine) -> None:
             _add_column_if_missing(connection, "imports", "reference_year", "INTEGER", columns)
             _add_column_if_missing(connection, "imports", "reference_month", "INTEGER", columns)
             _add_column_if_missing(connection, "imports", "source", "VARCHAR(20) DEFAULT 'csv'", columns)
+            _add_column_if_missing(connection, "imports", "sync_metadata", "JSONB", columns)
 
     if "azure_devops_settings" in tables:
         columns = {column["name"] for column in inspector.get_columns("azure_devops_settings")}
@@ -55,6 +56,20 @@ def ensure_schema(engine: Engine) -> None:
                 columns,
             )
             _add_column_if_missing(connection, "activities", "source", "VARCHAR(20) DEFAULT 'csv'", columns)
+            _add_column_if_missing(
+                connection,
+                "activities",
+                "azure_organization",
+                "VARCHAR(200)",
+                columns,
+            )
+            _add_column_if_missing(
+                connection,
+                "activities",
+                "azure_team_project",
+                "VARCHAR(200)",
+                columns,
+            )
 
     if "issue_audit_queries" in tables:
         columns = {column["name"] for column in inspector.get_columns("issue_audit_queries")}
@@ -72,5 +87,27 @@ def ensure_schema(engine: Engine) -> None:
                 "collaborator_absences",
                 "excused_hours",
                 "NUMERIC(6, 2)",
+                columns,
+            )
+
+    if "azure_devops_connections" in tables:
+        columns = {column["name"] for column in inspector.get_columns("azure_devops_connections")}
+        with engine.begin() as connection:
+            _add_column_if_missing(
+                connection,
+                "azure_devops_connections",
+                "import_collaborator_mode",
+                "VARCHAR(32) DEFAULT 'all_project'",
+                columns,
+            )
+
+    if "collaborator_azure_sources" in tables:
+        columns = {column["name"] for column in inspector.get_columns("collaborator_azure_sources")}
+        with engine.begin() as connection:
+            _add_column_if_missing(
+                connection,
+                "collaborator_azure_sources",
+                "azure_wiql_assignee",
+                "VARCHAR(300)",
                 columns,
             )

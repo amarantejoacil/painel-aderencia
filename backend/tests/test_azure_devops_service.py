@@ -65,6 +65,26 @@ def test_query_task_ids_uses_wiql(service: AzureDevOpsService) -> None:
     assert "Removed" in body
 
 
+def test_query_task_ids_with_assignee_filter(service: AzureDevOpsService) -> None:
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = {"workItems": [{"id": 42}]}
+
+    with patch("app.services.azure_devops.httpx.Client") as client_cls:
+        client = client_cls.return_value.__enter__.return_value
+        client.request.return_value = response
+        ids = service.query_task_ids(
+            2026,
+            8,
+            assignee_literals_by_project={"Inteligência Artificial": ["Ivan Figueiredo Borges"]},
+        )
+
+    assert ids == [42]
+    body = client.request.call_args[1]["json"]["query"]
+    assert "[System.AssignedTo]" in body
+    assert "Ivan Figueiredo Borges" in body
+
+
 def test_test_connection_raises_auth_error(service: AzureDevOpsService) -> None:
     response = MagicMock()
     response.status_code = 401
@@ -89,3 +109,93 @@ def test_discover_field_mapping_uses_overrides(service: AzureDevOpsService) -> N
     mapping = service.discover_field_mapping()
     assert mapping["work_date_field"] == "Custom.DataReferencia"
     assert mapping["activity_field"] == "Custom.Atividade"
+
+
+def test_resolve_work_date_prefers_data_referencia_over_created_date() -> None:
+    service = AzureDevOpsService(
+        base_url="https://dev.azure.com",
+        organization="NucleoIA",
+        project="Inteligência Artificial",
+        pat="secret-pat",
+        work_date_field="",
+        activity_field="",
+    )
+    catalog = [
+        {"name": "Data referência", "referenceName": "Custom.DataReferencia"},
+        {"name": "Created Date", "referenceName": "System.CreatedDate"},
+    ]
+    with patch.object(service, "_load_field_catalog", return_value=catalog):
+        assert service.resolve_work_date_field() == "Custom.DataReferencia"
+
+
+def test_resolve_work_date_ignores_foreign_configured_field() -> None:
+    service = AzureDevOpsService(
+        base_url="https://dev.azure.com",
+        organization="DAPI",
+        project="Projeto",
+        pat="secret-pat",
+        work_date_field="Custom.DataReferencia",
+        activity_field="",
+    )
+    catalog = [
+        {"name": "Data Referência", "referenceName": "Custom.DataReferenciaDapi"},
+        {"name": "Created Date", "referenceName": "System.CreatedDate"},
+    ]
+    service._field_catalog = catalog
+    assert service.resolve_work_date_field() == "Custom.DataReferenciaDapi"
+
+
+def test_resolve_work_date_prefers_data_referencia_over_saved_created_date() -> None:
+    service = AzureDevOpsService(
+        base_url="https://dev.azure.com",
+        organization="DAPI",
+        project="Projeto",
+        pat="secret-pat",
+        work_date_field="System.CreatedDate",
+        activity_field="",
+    )
+    catalog = [
+        {"name": "Data Referência", "referenceName": "Custom.DataReferencia"},
+        {"name": "Created Date", "referenceName": "System.CreatedDate"},
+    ]
+    with patch.object(service, "_load_field_catalog", return_value=catalog):
+        assert service.resolve_work_date_field() == "Custom.DataReferencia"
+
+
+def test_fetch_work_items_skips_unknown_tjmt_extra_fields(service: AzureDevOpsService) -> None:
+    catalog = [
+        {"name": "Completed Work", "referenceName": "Microsoft.VSTS.Scheduling.CompletedWork"},
+        {"name": "Atividade", "referenceName": "Custom.Atividade"},
+    ]
+    service._field_catalog = catalog
+  # Horasexecutadas not in catalog — must not be requested
+    service.work_date_field = "System.CreatedDate"
+    response = MagicMock()
+    response.status_code = 200
+    response.json.return_value = {"value": [{"id": 1, "fields": {}}]}
+
+    with patch("app.services.azure_devops.httpx.Client") as client_cls:
+        client = client_cls.return_value.__enter__.return_value
+        client.request.return_value = response
+        service.fetch_work_items([1])
+
+    url = client.request.call_args[0][1]
+    assert "Custom.Horasexecutadas" not in url
+    assert "Custom.Atividade" in url or "System.CreatedDate" in url
+
+
+def test_resolve_work_date_falls_back_to_created_date() -> None:
+    service = AzureDevOpsService(
+        base_url="https://dev.azure.com",
+        organization="DAPI",
+        project="Projeto",
+        pat="secret-pat",
+        work_date_field="",
+        activity_field="",
+    )
+    catalog = [
+        {"name": "Created Date", "referenceName": "System.CreatedDate"},
+        {"name": "Title", "referenceName": "System.Title"},
+    ]
+    with patch.object(service, "_load_field_catalog", return_value=catalog):
+        assert service.resolve_work_date_field() == "System.CreatedDate"

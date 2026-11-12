@@ -8,6 +8,14 @@ O foco do sistema é verificar se os lançamentos estão **aderentes à carga es
 
 **Principais telas:** Dashboard, Relatório de Inconsistências, Importação, Colaboradores, Calendário e Configurações (integração Azure DevOps).
 
+### Filtro por coleção (NIA Hub / DAPI)
+
+- Nas telas de **aderência** (Dashboard, Inconsistências, detalhe do colaborador, exportações) e no **Acompanhamento de Projetos**, o seletor **Fonte / Coleção** filtra os dados pela organização Azure de origem (`NucleoIA` = NIA Hub, `DAPI`).
+- **Todas as coleções:** análise usa todas as atividades do lote em uso (NucleoIA + DAPI quando sincronizados juntos).
+- Atividades legadas sem `azure_organization` contam como **NucleoIA** quando o filtro é NIA Hub.
+- Na **DAPI** e no **NucleoIA**, a data da atividade para aderência vem do campo **Data referência** na Task (dia em que o trabalho foi realizado). **Create Date** só é usado se esse campo custom não existir na coleção.
+- **Calendário** e **cadastro de Colaboradores** são globais (sem filtro). **Auditoria Azure** e **Gestão de Apontamentos** não usam este filtro.
+
 ---
 
 ## 2. Problema que resolve
@@ -351,3 +359,17 @@ A tela de Sprints mede cada Sprint isoladamente. Os totais dos relatórios de pr
 | Impedimentos no relatório | Campo explícito da história nas histórias das Sprints do período. Vazio, «não» e «none» não contam. A mesma história conta uma vez. A visão geral do módulo continua com a leitura anterior desse campo na área. |
 
 A tela de Sprints não usa Committed, Approved nem Doing como andamento. A análise inteligente de Sprints usa um conjunto mais amplo e, nos impedimentos, também lê tags e comentários. Essas regras da análise permanecem.
+
+---
+
+## 12. Checklist manual (filtro NIA Hub × DAPI)
+
+1. Sincronizar um mês com **NucleoIA** e **DAPI** na Importação.
+2. No Dashboard com **Todas as coleções**, conferir totais de horas e colaboradores.
+3. Alternar para **NIA Hub** — executado deve bater com Tasks `azure_organization` = NucleoIA ou vazio no banco.
+4. Alternar para **DAPI** — apenas Tasks da DAPI; nenhuma linha legada sem organização.
+5. Repetir no Relatório de Inconsistências e no detalhe de um colaborador com lançamentos em ambas.
+6. Exportar atividades (Excel) com cada filtro e validar contagem de linhas.
+7. Na Importação, usar o filtro no histórico e verificar `sync_metadata.organizations`.
+8. Em **Projetos**, trocar coleção e confirmar que a lista de projetos/áreas muda (ex.: IAA na DAPI).
+9. Calendário e Colaboradores exibem o aviso de escopo global, sem seletor de coleção.

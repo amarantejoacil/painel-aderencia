@@ -14,6 +14,7 @@ import {
   type SprintAnalysis,
 } from '@/lib/api'
 import { buildBriefingPlainText, normalizeSprintAnalysisResult } from '@/lib/sprintAnalysisResult'
+import { useProjectAzureOrganization } from '@/hooks/useProjectAzureOrganization'
 import { currentYearMonth, formatDate, formatDateTime, formatPercent } from '@/lib/format'
 
 const STATUS_LABEL: Record<string, string> = {
@@ -68,6 +69,7 @@ function StoryList({
 }
 
 export function EvolutionPage() {
+  const { organization } = useProjectAzureOrganization()
   const initial = currentYearMonth()
   const [searchParams, setSearchParams] = useSearchParams()
   const [year, setYear] = useState(Number(searchParams.get('year')) || initial.year)
@@ -98,11 +100,12 @@ export function EvolutionPage() {
   const canLoad = Boolean(activeScope)
 
   useEffect(() => {
+    setScopeKey('')
     api
-      .listProjectScopes()
+      .listProjectScopes(organization)
       .then(setScopes)
       .catch((err: Error) => setError(err.message))
-  }, [])
+  }, [organization])
 
   useEffect(() => {
     api
@@ -129,7 +132,7 @@ export function EvolutionPage() {
     setLoading(true)
     setError(null)
     api
-      .projectEvolution({ year, month, scope_key: scopeKey })
+      .projectEvolution({ year, month, scope_key: scopeKey, organization })
       .then((payload) => {
         setData(payload)
         setExpanded((prev) =>
@@ -138,7 +141,7 @@ export function EvolutionPage() {
       })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false))
-  }, [year, month, scopeKey, canLoad, activeScope, setSearchParams])
+  }, [year, month, scopeKey, canLoad, activeScope, setSearchParams, organization])
 
   useEffect(() => {
     if (!canLoad) {
@@ -186,16 +189,19 @@ export function EvolutionPage() {
     setAiError(null)
     setShowAiResult(true)
     api
-      .createExecutiveReport({
-        report_type: 'evolution',
-        year,
-        month,
-        scope_key: scopeKey,
-      })
+      .createExecutiveReport(
+        {
+          report_type: 'evolution',
+          year,
+          month,
+          scope_key: scopeKey,
+        },
+        organization,
+      )
       .then(setAiReport)
       .catch((err: Error) => setAiError(err.message))
       .finally(() => setAiLoading(false))
-  }, [canLoad, geminiReady, year, month, scopeKey])
+  }, [canLoad, geminiReady, year, month, scopeKey, organization])
 
   useEffect(() => {
     if (!aiReport || (aiReport.status !== 'pending' && aiReport.status !== 'running')) return

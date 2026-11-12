@@ -54,6 +54,8 @@ class ActivityInput:
     state: str | None = None
     project: str | None = None
     activity_category: str | None = None
+    azure_organization: str | None = None
+    azure_team_project: str | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,8 @@ class DayTask:
     project: str | None
     activity_category: str | None = None
     estimated_hours: Decimal | None = None
+    azure_organization: str | None = None
+    azure_team_project: str | None = None
 
 
 @dataclass
@@ -122,9 +126,16 @@ def expected_hours(
 
 
 def dedupe_tasks_for_day(tasks: list[ActivityInput]) -> list[ActivityInput]:
+    from app.services.activity_merge_key import activity_merge_key
+
     unique: dict[str, ActivityInput] = {}
     for task in tasks:
-        unique[str(task.task_id)] = task
+        key = activity_merge_key(
+            str(task.task_id),
+            azure_organization=task.azure_organization,
+            azure_team_project=task.azure_team_project,
+        )
+        unique[key] = task
     return list(unique.values())
 
 
@@ -253,6 +264,8 @@ def _day_tasks_out(day_tasks: list[ActivityInput]) -> list[DayTask]:
             project=task.project,
             activity_category=task.activity_category,
             estimated_hours=q(task.estimated_hours) if task.estimated_hours is not None else None,
+            azure_organization=task.azure_organization,
+            azure_team_project=task.azure_team_project,
         )
         for task in sorted(day_tasks, key=lambda item: item.task_id)
     ]

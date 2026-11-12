@@ -3,6 +3,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Card } from '@/components/ui/card'
 import { Table, Td, Th } from '@/components/ui/table'
 import { ProjectModuleShell } from '@/pages/projects/ProjectModuleShell'
+import { useProjectAzureOrganization } from '@/hooks/useProjectAzureOrganization'
 import { api, type ProjectSprintDetail, type ProjectScope } from '@/lib/api'
 import { formatAzureState, formatDate, formatPercent } from '@/lib/format'
 
@@ -13,6 +14,7 @@ const STATUS_LABEL: Record<string, string> = {
 }
 
 export function SprintDetailPage() {
+  const { organization } = useProjectAzureOrganization()
   const { sprintKey } = useParams()
   const [searchParams] = useSearchParams()
   const scopeKey = searchParams.get('scope') || ''
@@ -24,19 +26,19 @@ export function SprintDetailPage() {
   const areaPath = scopes.find((item) => item.key === scopeKey)?.area_path ?? undefined
 
   useEffect(() => {
-    api.listProjectScopes().then(setScopes).catch(() => setScopes([]))
-  }, [])
+    api.listProjectScopes(organization).then(setScopes).catch(() => setScopes([]))
+  }, [organization])
 
   useEffect(() => {
     if (!sprintKey) return
     setLoading(true)
     setError(null)
     api
-      .projectSprintDetail(sprintKey, areaPath)
+      .projectSprintDetail(sprintKey, areaPath, organization)
       .then(setData)
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false))
-  }, [sprintKey, areaPath])
+  }, [sprintKey, areaPath, organization])
 
   if (!sprintKey) {
     return (

@@ -22,6 +22,8 @@ const CATEGORIES = [
   'Organização de demandas institucionais',
   'Apoio ao planejamento de novas iniciativas',
   'Acompanhamento de requisitos e validações',
+  'Atuação como analista de sistemas',
+  'Facilitação como Scrum Master',
 ]
 
 type Props = {

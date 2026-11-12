@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Activity, Collaborator, ImportBatch
+from app.services.activity_merge_key import activity_merge_key
 from app.services.activity_normalization import NormalizedActivity
 from app.services.azure_mapper import SyncIgnoredItem
 from app.services.collaborator_matching import find_collaborator_by_assignee
@@ -38,7 +39,23 @@ class SyncStats:
     ignored_items: list[SyncIgnoredItem] = field(default_factory=list)
 
 
-def _previous_period_task_ids(db: Session, year: int, month: int) -> set[str]:
+def _merge_key_for_item(item: NormalizedActivity) -> str:
+    return activity_merge_key(
+        item.task_id,
+        azure_organization=item.azure_organization,
+        azure_team_project=item.azure_team_project,
+    )
+
+
+def _merge_key_for_activity(row: Activity) -> str:
+    return activity_merge_key(
+        row.task_id,
+        azure_organization=row.azure_organization,
+        azure_team_project=row.azure_team_project,
+    )
+
+
+def _previous_period_merge_keys(db: Session, year: int, month: int) -> set[str]:
     batch = db.scalars(
         select(ImportBatch)
         .where(
@@ -50,7 +67,8 @@ def _previous_period_task_ids(db: Session, year: int, month: int) -> set[str]:
     ).first()
     if batch is None:
         return set()
-    return set(db.scalars(select(Activity.task_id).where(Activity.import_id == batch.id)).all())
+    rows = db.scalars(select(Activity).where(Activity.import_id == batch.id)).all()
+    return {_merge_key_for_activity(row) for row in rows}
 
 
 def latest_import_batch(db: Session) -> ImportBatch | None:
@@ -84,6 +102,8 @@ def from_activity_model(row: Activity) -> NormalizedActivity:
         project=row.project,
         activity_category=row.activity_category,
         source=row.source if row.source in {"csv", "azure_api"} else "csv",
+        azure_organization=row.azure_organization,
+        azure_team_project=row.azure_team_project,
     )
 
 
@@ -119,6 +139,8 @@ def match_collaborators(
                 project=item.project,
                 activity_category=item.activity_category,
                 source=item.source,
+                azure_organization=item.azure_organization,
+                azure_team_project=item.azure_team_project,
             )
         )
 
@@ -174,6 +196,10 @@ def persist_csv_snapshot(
     return batch
 
 
+def _organization_key(organization: str | None) -> str:
+    return (organization or "").strip().casefold()
+
+
 def persist_azure_merge(
     db: Session,
     *,
@@ -181,11 +207,17 @@ def persist_azure_merge(
     month: int,
     incoming: list[NormalizedActivity],
     extra_warnings: list[dict] | None = None,
+    collection_count: int = 1,
+    synced_organizations: set[str] | None = None,
+    sync_metadata: dict | None = None,
 ) -> tuple[ImportBatch, SyncStats]:
     stats = SyncStats(tasks_found=len(incoming))
-    previous_period_ids = _previous_period_task_ids(db, year, month)
+    previous_period_keys = _previous_period_merge_keys(db, year, month)
+    synced_org_keys: set[str] | None = None
+    if synced_organizations is not None:
+        synced_org_keys = {_organization_key(org) for org in synced_organizations if org.strip()}
 
-    by_task_id: dict[str, NormalizedActivity] = {}
+    by_key: dict[str, NormalizedActivity] = {}
     latest = db.scalars(
         select(ImportBatch)
         .options(joinedload(ImportBatch.activities))
@@ -194,9 +226,14 @@ def persist_azure_merge(
     if latest:
         for activity in latest.activities:
             model = from_activity_model(activity)
-            if model.work_date.year == year and model.work_date.month == month:
+            in_period = model.work_date.year == year and model.work_date.month == month
+            if not in_period:
+                by_key[_merge_key_for_activity(activity)] = model
                 continue
-            by_task_id[activity.task_id] = model
+            if synced_org_keys is None:
+                continue
+            if _organization_key(model.azure_organization) not in synced_org_keys:
+                by_key[_merge_key_for_activity(activity)] = model
 
     for item in incoming:
         if item.work_date.year != year or item.work_date.month != month:
@@ -213,15 +250,17 @@ def persist_azure_merge(
             )
             continue
         item.source = "azure_api"
-        if item.task_id in previous_period_ids:
+        key = _merge_key_for_item(item)
+        if key in previous_period_keys:
             stats.updated += 1
         else:
             stats.created += 1
-        by_task_id[item.task_id] = item
+        by_key[key] = item
 
-    merged_items = list(by_task_id.values())
+    merged_items = list(by_key.values())
     period_label = f"{MONTH_NAMES[month]}/{year}"
-    filename = f"Azure DevOps — {period_label}"
+    suffix = f" ({collection_count} coleções)" if collection_count > 1 else ""
+    filename = f"Azure DevOps — {period_label}{suffix}"
 
     rows, warnings, mapped_count, unmapped_count = match_collaborators(db, merged_items, extra_warnings)
     batch = ImportBatch(
@@ -236,6 +275,7 @@ def persist_azure_merge(
         reference_month=month,
         source="azure_api",
         warnings=warnings,
+        sync_metadata=sync_metadata,
     )
     db.add(batch)
     db.flush()

@@ -12,21 +12,40 @@ class ProjectScope:
     label: str
     team_project: str
     area_path: str | None
+    organization: str
 
 
-def _scope_key(team_project: str, area_path: str | None) -> str:
+def _scope_key(organization: str, team_project: str, area_path: str | None) -> str:
+    return f"{organization.strip()}::{team_project}::{area_path or '*'}"
+
+
+def _legacy_scope_key(team_project: str, area_path: str | None) -> str:
     return f"{team_project}::{area_path or '*'}"
 
 
-def list_project_scopes(service: AzureDevOpsService, configured_projects: list[str]) -> list[ProjectScope]:
+def organization_from_scope_key(scope_key: str) -> str | None:
+    text = (scope_key or "").strip()
+    if text.count("::") >= 2:
+        return text.split("::", 1)[0].strip() or None
+    return None
+
+
+def list_project_scopes(
+    service: AzureDevOpsService,
+    configured_projects: list[str],
+    *,
+    organization: str | None = None,
+) -> list[ProjectScope]:
+    org = (organization or service.organization or "").strip()
     scopes: list[ProjectScope] = []
     for team_project in configured_projects:
         scopes.append(
             ProjectScope(
-                key=_scope_key(team_project, None),
+                key=_scope_key(org, team_project, None),
                 label=team_project,
                 team_project=team_project,
                 area_path=None,
+                organization=org,
             )
         )
         if team_project.casefold() == "hannah":
@@ -38,10 +57,11 @@ def list_project_scopes(service: AzureDevOpsService, configured_projects: list[s
             leaf = area.split("\\")[-1]
             scopes.append(
                 ProjectScope(
-                    key=_scope_key(team_project, area),
+                    key=_scope_key(org, team_project, area),
                     label=leaf,
                     team_project=team_project,
                     area_path=area,
+                    organization=org,
                 )
             )
     return scopes
@@ -81,6 +101,12 @@ def resolve_scope(
         for item in scopes:
             if item.key == scope_key:
                 return item
+        if scope_key.count("::") == 1:
+            for item in scopes:
+                if item.key.endswith(f"::{scope_key}") or _legacy_scope_key(
+                    item.team_project, item.area_path
+                ) == scope_key:
+                    return item
     if team_project:
         for item in scopes:
             if item.team_project == team_project and item.area_path == area_path:

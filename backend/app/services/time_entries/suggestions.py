@@ -28,6 +28,8 @@ CATEGORIES = (
     "Organização de demandas institucionais",
     "Apoio ao planejamento de novas iniciativas",
     "Acompanhamento de requisitos e validações",
+    "Atuação como analista de sistemas",
+    "Facilitação como Scrum Master",
 )
 
 STYLE_EXAMPLES = """
@@ -53,10 +55,15 @@ Descrição: Atuação no acompanhamento dos projetos do Núcleo de Inteligênci
 Apoio à gestão estratégica
 Título: Apoio à gestão estratégica e acompanhamento das demandas do NIA.
 Descrição: Atuação de apoio à gestão institucional do NIA, com organização de informações, verificação de prioridades das demandas e suporte aos encaminhamentos necessários à continuidade das iniciativas.
+
+Analista de sistemas e Scrum Master
+Título: Apoio técnico-analítico e facilitação ágil no NIA.
+Descrição: Atuação de apoio à equipe do Núcleo de Inteligência Artificial (NIA), contemplando análise e especificação de demandas como analista de sistemas, bem como facilitação de cerimônias e acompanhamento de impedimentos na atuação como Scrum Master.
 """.strip()
 
 ROLE_CONTEXT = (
-    "O usuário atua como gerente de projeto do Núcleo de Inteligência Artificial (NIA). "
+    "O usuário atua como gerente de projeto do Núcleo de Inteligência Artificial (NIA), "
+    "com apoio frequente à equipe também como analista de sistemas e Scrum Master quando marcado. "
     "Redija título e descrição nesse contexto institucional, sem inventar outro cargo ou área."
 )
 
@@ -356,6 +363,12 @@ _CATEGORY_PROSE: dict[str, str] = {
     "Organização de demandas institucionais": "organização de demandas institucionais",
     "Apoio ao planejamento de novas iniciativas": "apoio ao planejamento de novas iniciativas",
     "Acompanhamento de requisitos e validações": "acompanhamento de requisitos e validações",
+    "Atuação como analista de sistemas": (
+        "atuação como analista de sistemas, com análise de demandas, especificação e apoio técnico à equipe"
+    ),
+    "Facilitação como Scrum Master": (
+        "facilitação das rotinas ágeis como Scrum Master, com cerimônias, priorização e remoção de impedimentos"
+    ),
 }
 
 

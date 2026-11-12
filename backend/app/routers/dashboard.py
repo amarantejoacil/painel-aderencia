@@ -30,6 +30,7 @@ from app.services.analysis_context import (
     load_exception_dates,
     to_collaborator_input,
 )
+from app.services.azure_organization_query import azure_organizations_dependency
 from app.services.period_observations import _period_label, fetch_period_observations
 
 router = APIRouter(tags=["dashboard"])
@@ -80,6 +81,8 @@ def _day_out(day) -> DayResultOut:
                 state=task.state,
                 project=task.project,
                 activity_category=task.activity_category,
+                azure_organization=task.azure_organization,
+                azure_team_project=task.azure_team_project,
             )
             for task in day.tasks
         ],
@@ -100,6 +103,7 @@ def get_dashboard(
     month: int = Query(..., ge=1, le=12),
     collaborator_id: int | None = None,
     status: str | None = None,
+    azure_organizations: set[str] | None = Depends(azure_organizations_dependency),
     db: Session = Depends(get_db),
 ) -> DashboardOut:
     collaborators = load_collaborator_inputs(db)
@@ -109,7 +113,7 @@ def get_dashboard(
             raise HTTPException(status_code=404, detail="Colaborador não encontrado.")
     summaries = analyze_team(
         collaborators,
-        load_activity_inputs(db),
+        load_activity_inputs(db, azure_organizations),
         load_exception_dates(db),
         year,
         month,
@@ -161,6 +165,7 @@ def get_collaborator_analysis(
     collaborator_id: int,
     year: int = Query(..., ge=2000, le=2100),
     month: int = Query(..., ge=1, le=12),
+    azure_organizations: set[str] | None = Depends(azure_organizations_dependency),
     db: Session = Depends(get_db),
 ) -> CollaboratorAnalysisOut:
     collaborator = db.get(Collaborator, collaborator_id)
@@ -168,7 +173,7 @@ def get_collaborator_analysis(
         raise HTTPException(status_code=404, detail="Colaborador não encontrado.")
     summary = analyze_collaborator(
         to_collaborator_input(collaborator),
-        load_activity_inputs(db),
+        load_activity_inputs(db, azure_organizations),
         load_exception_dates(db),
         year,
         month,

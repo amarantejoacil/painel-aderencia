@@ -5,7 +5,9 @@ import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, Td, Th } from '@/components/ui/table'
-import { api, type Collaborator } from '@/lib/api'
+import { CollaboratorAzureSourcesEditor } from '@/components/CollaboratorAzureSourcesEditor'
+import { api, type Collaborator, type CollaboratorAzureSource } from '@/lib/api'
+import { CollectionFilterScopeBanner } from '@/components/CollectionFilterScopeBanner'
 import { formatDate, formatHours } from '@/lib/format'
 
 const EMPTY = {
@@ -15,6 +17,7 @@ const EMPTY = {
   end_date: '',
   daily_hours: '8',
   active: true,
+  azure_sources: [] as CollaboratorAzureSource[],
 }
 
 export function CollaboratorsPage() {
@@ -48,6 +51,11 @@ export function CollaboratorsPage() {
       end_date: form.end_date || null,
       daily_hours: Number(form.daily_hours),
       active: form.end_date ? false : form.active,
+      azure_sources: form.azure_sources.map(({ connection_id, team_project, azure_unique_name }) => ({
+        connection_id,
+        team_project,
+        azure_unique_name: azure_unique_name ?? null,
+      })),
     }
     try {
       if (editingId) {
@@ -72,6 +80,11 @@ export function CollaboratorsPage() {
       end_date: row.end_date ?? '',
       daily_hours: String(row.daily_hours),
       active: row.active,
+      azure_sources: (row.azure_sources ?? []).map((s) => ({
+        connection_id: s.connection_id,
+        team_project: s.team_project,
+        azure_unique_name: s.azure_unique_name ?? null,
+      })),
     })
   }
 
@@ -101,6 +114,7 @@ export function CollaboratorsPage() {
 
   return (
     <div className="space-y-6">
+      <CollectionFilterScopeBanner />
       <div>
         <h2 className="text-2xl font-semibold">Colaboradores</h2>
         <p className="mt-1 text-sm text-muted">
@@ -175,6 +189,10 @@ export function CollaboratorsPage() {
             />
             Ativo
           </label>
+          <CollaboratorAzureSourcesEditor
+            value={form.azure_sources}
+            onChange={(azure_sources) => setForm({ ...form, azure_sources })}
+          />
           <div className="md:col-span-2 flex gap-2">
             <Button type="submit">{editingId ? 'Salvar alteração' : 'Cadastrar colaborador'}</Button>
             {editingId && (

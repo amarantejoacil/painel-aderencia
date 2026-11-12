@@ -1,4 +1,14 @@
+import type { AzureCollectionFilterValue } from '@/lib/azureCollectionFilter'
+import { appendAzureOrganizations, appendProjectOrganization } from '@/lib/azureCollectionFilter'
+
 const BASE = '/api'
+
+function withProjectOrganization(
+  query: URLSearchParams,
+  organization?: AzureCollectionFilterValue,
+) {
+  appendProjectOrganization(query, organization ?? 'all')
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${BASE}${path}`, {
@@ -30,6 +40,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+export type CollaboratorAzureSource = {
+  id?: number
+  connection_id: number
+  organization?: string
+  team_project: string
+  azure_unique_name?: string | null
+}
+
 export type Collaborator = {
   id: number
   name: string
@@ -38,6 +56,7 @@ export type Collaborator = {
   end_date: string | null
   daily_hours: number | string
   active: boolean
+  azure_sources?: CollaboratorAzureSource[]
 }
 
 export type CalendarException = {
@@ -83,6 +102,7 @@ export type ImportResult = {
   reference_month: number | null
   source: 'csv' | 'azure_api'
   warnings: ImportWarning[]
+  sync_metadata?: Record<string, unknown> | null
 }
 
 export type AzureDevOpsStatus = {
@@ -109,6 +129,46 @@ export type AzureDevOpsSyncPreviewAssignee = {
   ignored_by_rule: boolean
 }
 
+export type AzureDevOpsSyncCollection = {
+  organization: string
+  connection_id: number
+  ok: boolean
+  tasks_found: number
+  mappable_tasks: number
+  errors: string[]
+  import_mode?: string | null
+  wiql_queries_count?: number | null
+  assignee_count?: number
+  projects?: string[]
+  work_date_field?: string | null
+  work_date_field_label?: string | null
+}
+
+export type ConnectionImportCollaborator = {
+  collaborator_id: number
+  name: string
+  team_project: string
+  azure_unique_name: string | null
+  azure_wiql_assignee: string | null
+}
+
+export type AzureDevOpsConnection = {
+  id: number
+  base_url: string
+  organization: string
+  project: string | null
+  projects: string[]
+  sync_enabled: boolean
+  is_primary: boolean
+  configured: boolean
+  pat_configured: boolean
+  pat_expires_at: string | null
+  last_test_at: string | null
+  last_test_ok: boolean | null
+  import_collaborator_mode: 'all_project' | 'selected' | string
+  import_collaborators: ConnectionImportCollaborator[]
+}
+
 export type AzureDevOpsSyncPreview = {
   period_label: string
   year: number
@@ -118,6 +178,7 @@ export type AzureDevOpsSyncPreview = {
   mapper_ignored_count: number
   assignees: AzureDevOpsSyncPreviewAssignee[]
   saved_ignored_assignees: string[]
+  collections: AzureDevOpsSyncCollection[]
 }
 
 export type AzureDevOpsSyncResult = {
@@ -129,6 +190,7 @@ export type AzureDevOpsSyncResult = {
   ignored_items: AzureDevOpsSyncIgnored[]
   last_sync_at: string
   import_id: number
+  collections: AzureDevOpsSyncCollection[]
 }
 
 export type AzureDevOpsSettings = {
@@ -202,6 +264,8 @@ export type DayTask = {
   state: string | null
   project: string | null
   activity_category: string | null
+  azure_organization?: string | null
+  azure_team_project?: string | null
   azure_url?: string | null
 }
 
@@ -373,6 +437,7 @@ export type ProjectScope = {
   label: string
   team_project: string
   area_path: string | null
+  organization?: string | null
 }
 
 export type ProjectOverview = {
@@ -1095,18 +1160,99 @@ export const api = {
   getAzureDevOpsStatus: () => request<AzureDevOpsStatus>('/azure-devops/status'),
   testAzureDevOpsConnection: () =>
     request<AzureDevOpsTestResult>('/azure-devops/test-connection', { method: 'POST' }),
-  previewAzureDevOpsSync: (year: number, month: number) =>
+  previewAzureDevOpsSync: (
+    year: number,
+    month: number,
+    connectionIds: number[] = [],
+  ) =>
     request<AzureDevOpsSyncPreview>('/azure-devops/sync-preview', {
       method: 'POST',
-      body: JSON.stringify({ year, month }),
+      body: JSON.stringify({ year, month, connection_ids: connectionIds }),
     }),
-  syncAzureDevOps: (year: number, month: number, ignoreAssigneeNames: string[] = []) =>
+  syncAzureDevOps: (
+    year: number,
+    month: number,
+    ignoreAssigneeNames: string[] = [],
+    connectionIds: number[] = [],
+  ) =>
     request<AzureDevOpsSyncResult>('/azure-devops/sync', {
       method: 'POST',
-      body: JSON.stringify({ year, month, ignore_assignee_names: ignoreAssigneeNames }),
+      body: JSON.stringify({
+        year,
+        month,
+        ignore_assignee_names: ignoreAssigneeNames,
+        connection_ids: connectionIds,
+      }),
     }),
   getAzureDevOpsSettings: () => request<AzureDevOpsSettings>('/settings/azure-devops'),
-  listAzureDevOpsProjects: () => request<string[]>('/azure-devops/projects'),
+  listAzureDevOpsConnections: () => request<AzureDevOpsConnection[]>('/settings/azure-devops/connections'),
+  createAzureDevOpsConnection: (payload: {
+    base_url: string
+    organization: string
+    projects: string[]
+    sync_enabled?: boolean
+    is_primary?: boolean
+    import_collaborator_mode?: string
+  }) =>
+    request<AzureDevOpsConnection>('/settings/azure-devops/connections', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateAzureDevOpsConnection: (
+    id: number,
+    payload: {
+      base_url?: string
+      organization?: string
+      projects?: string[]
+      sync_enabled?: boolean
+      is_primary?: boolean
+      import_collaborator_mode?: string
+    },
+  ) =>
+    request<AzureDevOpsConnection>(`/settings/azure-devops/connections/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  putAzureDevOpsImportCollaborators: (
+    id: number,
+    payload: {
+      import_collaborator_mode: string
+      collaborators: {
+        collaborator_id: number
+        team_project: string
+        azure_unique_name?: string | null
+        azure_wiql_assignee?: string | null
+      }[]
+    },
+  ) =>
+    request<AzureDevOpsConnection>(`/settings/azure-devops/connections/${id}/import-collaborators`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  validateAzureDevOpsAssignee: (
+    connectionId: number,
+    payload: { collaborator_id: number; team_project: string },
+  ) =>
+    request<{ display_name: string; unique_name: string; wiql_literal: string }>(
+      `/settings/azure-devops/connections/${connectionId}/validate-assignee`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteAzureDevOpsConnection: (id: number) =>
+    request<void>(`/settings/azure-devops/connections/${id}`, { method: 'DELETE' }),
+  testAzureDevOpsConnectionById: (id: number) =>
+    request<AzureDevOpsTestResult>(`/settings/azure-devops/connections/${id}/test`, { method: 'POST' }),
+  updateAzureDevOpsCredentials: (payload: { pat: string | null; pat_expires_at: string | null }) =>
+    request<AzureDevOpsSettings>('/settings/azure-devops/credentials', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  listAzureDevOpsProjects: (params?: { organization?: string; connectionId?: number }) => {
+    const query = new URLSearchParams()
+    if (params?.organization) query.set('organization', params.organization)
+    if (params?.connectionId != null) query.set('connection_id', String(params.connectionId))
+    const suffix = query.toString() ? `?${query.toString()}` : ''
+    return request<string[]>(`/azure-devops/projects${suffix}`)
+  },
   updateAzureDevOpsSettings: (payload: {
     base_url: string
     organization: string
@@ -1152,10 +1298,17 @@ export const api = {
   listGeminiModels: () =>
     request<{ models: AiModel[] }>('/settings/gemini/models').then((data) => data.models),
   testGeminiSettings: () => request<AiTestResult>('/settings/gemini/test-connection', { method: 'POST' }),
-  dashboard: (params: { year: number; month: number; collaborator_id?: number; status?: string }) => {
+  dashboard: (params: {
+    year: number
+    month: number
+    collaborator_id?: number
+    status?: string
+    azureOrganization?: AzureCollectionFilterValue
+  }) => {
     const query = new URLSearchParams({ year: String(params.year), month: String(params.month) })
     if (params.collaborator_id) query.set('collaborator_id', String(params.collaborator_id))
     if (params.status) query.set('status', params.status)
+    if (params.azureOrganization) appendAzureOrganizations(query, params.azureOrganization)
     return request<Dashboard>(`/dashboard?${query}`)
   },
   periodObservations: (params: { year: number; month: number; collaborator_id?: number }) => {
@@ -1163,8 +1316,16 @@ export const api = {
     if (params.collaborator_id) query.set('collaborator_id', String(params.collaborator_id))
     return request<PeriodObservations>(`/dashboard/period-observations?${query}`)
   },
-  analysis: (id: number, year: number, month: number) =>
-    request<CollaboratorAnalysis>(`/collaborators/${id}/analysis?year=${year}&month=${month}`),
+  analysis: (
+    id: number,
+    year: number,
+    month: number,
+    azureOrganization?: AzureCollectionFilterValue,
+  ) => {
+    const query = new URLSearchParams({ year: String(year), month: String(month) })
+    if (azureOrganization) appendAzureOrganizations(query, azureOrganization)
+    return request<CollaboratorAnalysis>(`/collaborators/${id}/analysis?${query}`)
+  },
   listAbsences: (collaboratorId: number) =>
     request<CollaboratorAbsence[]>(`/collaborators/${collaboratorId}/absences`),
   createAbsence: (
@@ -1182,35 +1343,61 @@ export const api = {
     month: number
     situation?: 'ok' | 'pending'
     issue_type?: 'missing' | 'incomplete' | 'excess'
+    collaboratorId?: number
+    azureOrganization?: AzureCollectionFilterValue
   }) => {
     const query = new URLSearchParams({ year: String(params.year), month: String(params.month) })
     if (params.situation) query.set('situation', params.situation)
     if (params.issue_type) query.set('issue_type', params.issue_type)
+    if (params.collaboratorId) query.set('collaborator_id', String(params.collaboratorId))
+    if (params.azureOrganization) appendAzureOrganizations(query, params.azureOrganization)
     return request<InconsistenciesReport>(`/inconsistencies-report?${query}`)
   },
-  listProjectScopes: () => request<ProjectScope[]>('/projects/scopes'),
-  projectOverview: (params: { year: number; month: number; scope_key?: string }) => {
+  listProjectScopes: (organization?: AzureCollectionFilterValue) => {
+    const query = new URLSearchParams()
+    withProjectOrganization(query, organization)
+    return request<ProjectScope[]>(`/projects/scopes?${query}`)
+  },
+  projectOverview: (params: {
+    year: number
+    month: number
+    scope_key?: string
+    organization?: AzureCollectionFilterValue
+  }) => {
     const query = new URLSearchParams({
       year: String(params.year),
       month: String(params.month),
     })
     if (params.scope_key) query.set('scope_key', params.scope_key)
+    withProjectOrganization(query, params.organization)
     return request<ProjectOverview>(`/projects/overview?${query}`)
   },
-  projectSprints: (params: { year: number; month: number; scope_key: string }) => {
+  projectSprints: (params: {
+    year: number
+    month: number
+    scope_key: string
+    organization?: AzureCollectionFilterValue
+  }) => {
     const query = new URLSearchParams({
       year: String(params.year),
       month: String(params.month),
       scope_key: params.scope_key,
     })
+    withProjectOrganization(query, params.organization)
     return request<ProjectSprints>(`/projects/sprints?${query}`)
   },
-  listSprintRefs: (params: { year: number; month: number; scope_key: string }) => {
+  listSprintRefs: (params: {
+    year: number
+    month: number
+    scope_key: string
+    organization?: AzureCollectionFilterValue
+  }) => {
     const query = new URLSearchParams({
       year: String(params.year),
       month: String(params.month),
       scope_key: params.scope_key,
     })
+    withProjectOrganization(query, params.organization)
     return request<SprintRef[]>(`/projects/sprint-refs?${query}`)
   },
   projectReport: (params: {
@@ -1218,6 +1405,7 @@ export const api = {
     year: number
     month: number
     scope_key?: string
+    organization?: AzureCollectionFilterValue
   }) => {
     const query = new URLSearchParams({
       report_type: params.report_type,
@@ -1225,14 +1413,21 @@ export const api = {
       month: String(params.month),
     })
     if (params.scope_key) query.set('scope_key', params.scope_key)
+    withProjectOrganization(query, params.organization)
     return request<ProjectReport>(`/projects/reports?${query}`)
   },
-  projectEvolution: (params: { year: number; month: number; scope_key: string }) => {
+  projectEvolution: (params: {
+    year: number
+    month: number
+    scope_key: string
+    organization?: AzureCollectionFilterValue
+  }) => {
     const query = new URLSearchParams({
       year: String(params.year),
       scope_key: params.scope_key,
       month: String(params.month),
     })
+    withProjectOrganization(query, params.organization)
     return request<ProjectEvolution>(`/projects/evolution?${query}`)
   },
   latestSprintAnalysis: (params: { scope_key: string; sprint_keys: string[] }) => {
@@ -1242,28 +1437,40 @@ export const api = {
       `/projects/sprint-analyses/latest?${query}`,
     )
   },
-  createSprintAnalysis: (payload: {
-    scope_key: string
-    year: number
-    month: number
-    sprint_keys: string[]
-  }) =>
-    request<SprintAnalysis>('/projects/sprint-analyses', {
+  createSprintAnalysis: (
+    payload: {
+      scope_key: string
+      year: number
+      month: number
+      sprint_keys: string[]
+    },
+    organization?: AzureCollectionFilterValue,
+  ) => {
+    const query = new URLSearchParams()
+    withProjectOrganization(query, organization)
+    return request<SprintAnalysis>(`/projects/sprint-analyses?${query}`, {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    })
+  },
   getSprintAnalysis: (id: number) => request<SprintAnalysis>(`/projects/sprint-analyses/${id}`),
-  createExecutiveReport: (payload: {
-    report_type: ProjectReportType
-    year: number
-    month: number
-    scope_key?: string
-    sprint_keys?: string[]
-  }) =>
-    request<ExecutiveReport>('/projects/executive-reports', {
+  createExecutiveReport: (
+    payload: {
+      report_type: ProjectReportType
+      year: number
+      month: number
+      scope_key?: string
+      sprint_keys?: string[]
+    },
+    organization?: AzureCollectionFilterValue,
+  ) => {
+    const query = new URLSearchParams()
+    withProjectOrganization(query, organization)
+    return request<ExecutiveReport>(`/projects/executive-reports?${query}`, {
       method: 'POST',
       body: JSON.stringify(payload),
-    }),
+    })
+  },
   getExecutiveReport: (id: number) => request<ExecutiveReport>(`/projects/executive-reports/${id}`),
   latestExecutiveReport: (params: {
     report_type: ProjectReportType
@@ -1357,9 +1564,14 @@ export const api = {
     const suffix = query.toString() ? `?${query}` : ''
     return request<TimeEntryOperation[]>(`/time-entries/operations${suffix}`)
   },
-  projectSprintDetail: (sprintKey: string, areaPath?: string) => {
+  projectSprintDetail: (
+    sprintKey: string,
+    areaPath?: string,
+    organization?: AzureCollectionFilterValue,
+  ) => {
     const query = new URLSearchParams()
     if (areaPath) query.set('area_path', areaPath)
+    withProjectOrganization(query, organization)
     const suffix = query.toString() ? `?${query}` : ''
     return request<ProjectSprintDetail>(
       `/projects/sprints/${encodeURIComponent(sprintKey)}${suffix}`,

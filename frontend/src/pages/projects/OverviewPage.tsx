@@ -3,10 +3,12 @@ import { Link } from 'react-router-dom'
 import { Card } from '@/components/ui/card'
 import { ProjectPeriodFilters } from '@/pages/projects/ProjectPeriodFilters'
 import { ProjectModuleShell } from '@/pages/projects/ProjectModuleShell'
+import { useProjectAzureOrganization } from '@/hooks/useProjectAzureOrganization'
 import { api, type ProjectOverview, type ProjectScope } from '@/lib/api'
 import { currentYearMonth } from '@/lib/format'
 
 export function OverviewPage() {
+  const { organization } = useProjectAzureOrganization()
   const initial = currentYearMonth()
   const [year, setYear] = useState(initial.year)
   const [month, setMonth] = useState(initial.month)
@@ -23,11 +25,12 @@ export function OverviewPage() {
   const canLoad = Boolean(activeScope)
 
   useEffect(() => {
+    setScopeKey('')
     api
-      .listProjectScopes()
+      .listProjectScopes(organization)
       .then(setScopes)
       .catch((err: Error) => setError(err.message))
-  }, [])
+  }, [organization])
 
   useEffect(() => {
     if (!scopes.length || !scopeKey) return
@@ -43,11 +46,11 @@ export function OverviewPage() {
     setLoading(true)
     setError(null)
     api
-      .projectOverview({ year, month, scope_key: scopeKey })
+      .projectOverview({ year, month, scope_key: scopeKey, organization })
       .then(setData)
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false))
-  }, [year, month, scopeKey, canLoad, activeScope])
+  }, [year, month, scopeKey, canLoad, activeScope, organization])
 
   const indicators = data?.indicators
 

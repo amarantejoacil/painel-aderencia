@@ -8,14 +8,25 @@ O indicador principal é **Aderência de Horas**. Horas excedentes entram no exe
 
 É o modo recomendado. Sobe PostgreSQL, a API FastAPI e a interface (nginx).
 
+**Windows (recomendado):**
+
+```powershell
+.\scripts\deploy.ps1
+```
+
+**Linux/macOS ou manual:**
+
 ```bash
-docker compose up --build
+cd frontend && npm run build && cd ..
+docker compose up --build -d
 ```
 
 - Interface: http://127.0.0.1:43123
 - API: http://127.0.0.1:43124/api/health
 
-O frontend chama `/api` no mesmo origin; o nginx encaminha para o serviço `api`.
+O frontend chama `/api` no mesmo origin; o nginx encaminha para o serviço `api`. A imagem `web` embute o conteúdo de `frontend/dist` (gerado pelo script ou por `npm run build`).
+
+Na primeira subida após atualizações, a API aplica migrações leves e converte a configuração Azure DevOps singleton em **coleções monitoradas** (NucleoIA permanece primária).
 
 Para parar e remover os containers:
 
