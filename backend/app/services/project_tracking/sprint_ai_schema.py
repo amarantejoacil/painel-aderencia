@@ -112,6 +112,9 @@ Interpretação (não confundir):
 - kind=fact só com evidência clara; kind=inference para leitura prudente; kind=recommendation em management_actions.
 - Impedimentos confirmados (risks.confirmed_impediments) só com explicit_impediments ou registro explícito no JSON.
 - Se não houver impedimentos explícitos, confirmed_impediments deve ficar vazio.
+- Nos impedimentos confirmados: preencha impacto, known_status e recommended_action; NÃO repita nem substitua o texto dos comentários (eles vêm em explicit_impediments.evidences no pack).
+- Use evidence_ids com o work_item_id da história relacionada. Não use o responsável da história como autor do impedimento.
+- Não classifique comentários de aprovação de Pull Request como impedimento. Se o impedimento está resolvido, known_status deve refletir isso; se incerto, diga que não foi confirmado.
 
 Linguagem:
 - Português brasileiro, profissional, objetiva, natural.

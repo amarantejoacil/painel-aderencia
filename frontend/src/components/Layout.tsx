@@ -12,6 +12,7 @@ import {
   ScrollText,
   Settings,
   Shield,
+  CircleAlert,
   SquareKanban,
   TrendingUp,
   TriangleAlert,
@@ -45,6 +46,7 @@ const SECTIONS: Array<{ title: string; links: NavItem[] }> = [
       { to: '/projetos', label: 'Visão Geral', icon: SquareKanban, end: true },
       { to: '/projetos/sprints', label: 'Sprints', icon: ListChecks },
       { to: '/projetos/evolucao', label: 'Evolução', icon: TrendingUp },
+      { to: '/projetos/impedimentos', label: 'Impedimentos', icon: CircleAlert },
       { to: '/projetos/relatorios', label: 'Relatórios', icon: FileText },
     ],
   },
@@ -143,7 +145,12 @@ export function Layout() {
           </div>
         ) : null}
 
-        <main className="mx-auto w-full max-w-6xl px-4 py-6">
+        <main
+          className={cn(
+            'mx-auto w-full px-4 py-6 md:px-6',
+            location.pathname.startsWith('/projetos/impedimentos') ? 'max-w-7xl' : 'max-w-6xl',
+          )}
+        >
           <Outlet />
         </main>
       </div>

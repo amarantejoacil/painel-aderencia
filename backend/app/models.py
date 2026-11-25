@@ -349,3 +349,113 @@ class AiUsageLog(Base):
     output_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class ProjectImpediment(Base):
+    __tablename__ = "project_impediments"
+    __table_args__ = (UniqueConstraint("stable_key", name="uq_project_impediments_stable_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    stable_key: Mapped[str] = mapped_column(String(500), index=True)
+    organization: Mapped[str] = mapped_column(String(200), index=True)
+    team_project: Mapped[str] = mapped_column(String(200))
+    area_path: Mapped[str | None] = mapped_column(String(400), nullable=True)
+    initiative_label: Mapped[str] = mapped_column(String(300), index=True)
+    scope_key: Mapped[str] = mapped_column(String(500))
+    sprint_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    sprint_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    sprint_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    sprint_finish: Mapped[date | None] = mapped_column(Date, nullable=True)
+    current_sprint_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    current_sprint_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    current_sprint_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    current_sprint_finish: Mapped[date | None] = mapped_column(Date, nullable=True)
+    work_item_id: Mapped[int] = mapped_column(Integer, index=True)
+    work_item_type: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    work_item_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    parent_work_item_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    parent_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    azure_url: Mapped[str | None] = mapped_column(String(800), nullable=True)
+    comment_anchor: Mapped[str] = mapped_column(String(80))
+    comment_text: Mapped[str] = mapped_column(Text)
+    comment_author: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    comment_created_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    source_kind: Mapped[str] = mapped_column(String(20))
+    azure_status: Mapped[str] = mapped_column(String(40))
+    management_status: Mapped[str] = mapped_column(String(20), index=True)
+    identified_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    resolved_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    recurrence_suspected: Mapped[bool] = mapped_column(Boolean, default=False)
+    related_comments: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    evidence_ids: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    latest_observation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    latest_observation_by: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    latest_observation_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    events: Mapped[list["ProjectImpedimentEvent"]] = relationship(
+        back_populates="impediment", cascade="all, delete-orphan"
+    )
+
+
+class ProjectImpedimentEvent(Base):
+    __tablename__ = "project_impediment_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    impediment_id: Mapped[int] = mapped_column(
+        ForeignKey("project_impediments.id", ondelete="CASCADE"), index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    actor: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    message: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+
+    impediment: Mapped[ProjectImpediment] = relationship(back_populates="events")
+
+
+class ProjectImpedimentSyncRun(Base):
+    __tablename__ = "project_impediment_sync_runs"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    year: Mapped[int] = mapped_column(Integer)
+    month: Mapped[int] = mapped_column(Integer)
+    organization: Mapped[str] = mapped_column(String(200))
+    progress: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    summary: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    error_message: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+
+class ProjectImpedimentScanCache(Base):
+    __tablename__ = "project_impediment_scan_cache"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization",
+            "team_project",
+            "work_item_id",
+            name="uq_project_impediment_scan_cache_item",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    organization: Mapped[str] = mapped_column(String(200))
+    team_project: Mapped[str] = mapped_column(String(200))
+    work_item_id: Mapped[int] = mapped_column(Integer)
+    changed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    comment_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    comments: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ProjectImpedimentAiCache(Base):
+    __tablename__ = "project_impediment_ai_cache"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    content_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    classification: Mapped[str] = mapped_column(String(30))
+    created_at: Mapped[datetime] = mapped_column(DateTime)

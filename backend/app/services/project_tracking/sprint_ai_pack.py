@@ -151,24 +151,10 @@ def _task_bucket(state: str | None) -> str:
 
 
 def _explicit_impediment_text(story: dict) -> str | None:
-    raw = str(story.get("impediment_field") or "").strip()
-    lowered = raw.casefold()
-    if raw and lowered not in {"não", "nao", "none"} and "imped" in lowered:
-        return raw
-    for tag in story.get("tags") or []:
-        if "imped" in str(tag).casefold():
-            return f"Tag: {tag}"
-    for comment in story.get("comments") or []:
-        text = str(comment.get("text") or "")
-        if "imped" in text.casefold():
-            author = comment.get("author") or "autor não identificado"
-            return f"Comentário de {author}: {text[:240]}"
-    for task in story.get("tasks") or []:
-        for comment in task.get("comments") or []:
-            text = str(comment.get("text") or "")
-            if "imped" in text.casefold():
-                return f"Task #{task.get('work_item_id')}: {text[:240]}"
-    return None
+    from app.services.project_tracking.impediment_evidence import build_story_impediment_record
+
+    record = build_story_impediment_record(story)
+    return record["description"] if record else None
 
 
 def analyze_story(story: dict, sprint: dict, analysis_at: datetime) -> dict | None:
@@ -353,17 +339,42 @@ def build_analysis_pack(
                         "kind": "story",
                     }
                 )
+            record = None
             if flags.get("impediment"):
-                explicit.append(
-                    {
+                from app.services.project_tracking.impediment_evidence import (
+                    build_story_impediment_record,
+                    merge_explicit_impediment,
+                )
+
+                record = build_story_impediment_record(story)
+                if record is None:
+                    record = {
                         "work_item_id": work_id,
                         "title": flags.get("title"),
                         "azure_url": flags.get("azure_url"),
                         "description": flags["impediment"],
-                        "assignee": flags.get("assignee_at_cut"),
-                        "sprint_name": sprint.get("name"),
+                        "evidences": [],
+                        "detail_missing": True,
+                        "detail_note": (
+                            "Impedimento registrado no Azure DevOps, sem detalhamento identificado nas discussões."
+                        ),
+                        "resolution_status": "unknown",
+                        "resolution_summary": None,
                     }
-                )
+                record = dict(record)
+                record["story_assignee"] = flags.get("assignee_at_cut")
+                record["sprint_names"] = [sprint.get("name")] if sprint.get("name") else []
+                existing = next((item for item in explicit if int(item["work_item_id"]) == work_id), None)
+                if existing:
+                    index = explicit.index(existing)
+                    explicit[index] = merge_explicit_impediment(
+                        existing,
+                        record,
+                        sprint_name=sprint.get("name"),
+                        assignee=flags.get("assignee_at_cut"),
+                    )
+                else:
+                    explicit.append(record)
             work_already = work_id in seen_story_ids
             seen_story_ids.add(work_id)
             owner = _collaborator_key(flags.get("assignee_at_cut"))

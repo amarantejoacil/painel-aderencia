@@ -9,6 +9,7 @@ import {
 } from '@/lib/sprintAnalysisResult'
 import { Table, Td, Th } from '@/components/ui/table'
 import { EvidenceLinks } from '@/pages/projects/sprintAnalysis/EvidenceLinks'
+import { ConfirmedImpediments } from '@/pages/projects/sprintAnalysis/ConfirmedImpediments'
 
 const STATUS_LABEL: Record<string, string> = {
   planned: 'Planejada',
@@ -367,13 +368,14 @@ export function SprintAnalysisReportBody({
       ) : null}
 
       <ReportSection title="Riscos e pontos de atenção">
-        <RiskGroup
-          title="Impedimentos confirmados"
-          emptyNote={normalized.impediments_note}
-          items={normalized.risks.confirmed_impediments}
-          urls={urls}
-          explicit={(pack.explicit_impediments ?? []).map((item) => item)}
-        />
+        <div className="mb-6 last:mb-0">
+          <h4 className="text-sm font-semibold">Impedimentos confirmados</h4>
+          <ConfirmedImpediments
+            explicit={pack?.explicit_impediments ?? []}
+            aiItems={normalized.risks.confirmed_impediments}
+            emptyNote={normalized.impediments_note}
+          />
+        </div>
         <RiskGroup
           title="Desafios registrados"
           items={normalized.risks.registered_challenges}

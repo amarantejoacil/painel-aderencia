@@ -7,6 +7,7 @@ import { DashboardPage } from '@/pages/DashboardPage'
 import { ImportPage } from '@/pages/ImportPage'
 import { InconsistenciesReportPage } from '@/pages/InconsistenciesReportPage'
 import { EvolutionPage } from '@/pages/projects/EvolutionPage'
+import { ImpedimentsPage } from '@/pages/projects/ImpedimentsPage'
 import { OverviewPage } from '@/pages/projects/OverviewPage'
 import { ReportsPage } from '@/pages/projects/ReportsPage'
 import { SprintAnalysisPage } from '@/pages/projects/SprintAnalysisPage'
@@ -46,6 +47,7 @@ export default function App() {
           <Route path="projetos/sprints/analise/:reportId" element={<SprintAnalysisPage />} />
           <Route path="projetos/sprints/:sprintKey" element={<SprintDetailPage />} />
           <Route path="projetos/evolucao" element={<EvolutionPage />} />
+          <Route path="projetos/impedimentos" element={<ImpedimentsPage />} />
           <Route path="projetos/relatorios" element={<ReportsPage />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>

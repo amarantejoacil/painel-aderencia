@@ -20,8 +20,9 @@ from app.services.project_tracking.sprint_analytics import decode_sprint_key, sp
 
 MAX_STORIES = 40
 MAX_TASKS = 12
-MAX_COMMENTS = 8
+MAX_COMMENTS = 30
 TEXT_LIMIT = 500
+COMMENT_TEXT_LIMIT = 6000
 
 AI_FIELDS = [
     *STORY_FIELDS,
@@ -58,7 +59,7 @@ def _comments(service: AzureDevOpsService, work_item_id: int, limitations: list[
         rows.append(
             {
                 "author": name,
-                "text": _plain(item.get("text"), 280),
+                "text": _plain(item.get("text"), COMMENT_TEXT_LIMIT),
                 "created_at": item.get("createdDate"),
             }
         )

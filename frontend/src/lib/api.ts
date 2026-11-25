@@ -707,6 +707,23 @@ export type SprintAnalysis = {
       azure_url: string
       description: string
       assignee?: string | null
+      story_assignee?: string | null
+      sprint_name?: string | null
+      sprint_names?: string[]
+      impediment_field?: string | null
+      resolution_status?: 'active' | 'resolved' | 'unknown' | string
+      resolution_summary?: string | null
+      detail_missing?: boolean
+      detail_note?: string | null
+      evidences?: Array<{
+        work_item_id: number
+        work_item_kind: 'story' | 'task' | string
+        work_item_title?: string | null
+        azure_url?: string | null
+        author?: string | null
+        created_at?: string | null
+        text: string
+      }>
     }>
   } | null
   result: SprintAnalysisResultV2 | null
@@ -1115,6 +1132,102 @@ export type IssueAuditValidationRecord = {
   }
 }
 
+export type ImpedimentSituation = 'all' | 'open' | 'pending' | 'tracking' | 'resolved' | 'discarded'
+
+export type ImpedimentSyncSummary = {
+  projects_consulted?: string[]
+  failures?: Array<{ label: string; message: string }>
+  projects_failed?: Array<{ label: string; message: string }>
+  new_impediments?: number
+  updated_impediments?: number
+  recurrences?: number
+  sprints_analyzed?: number
+  work_items_analyzed?: number
+  comments_analyzed?: number
+  notes?: string[]
+  complete?: boolean
+}
+
+export type ImpedimentSync = {
+  id: number
+  status: string
+  created_at: string | null
+  finished_at: string | null
+  organization: string
+  year: number
+  month: number
+  progress?: { current_label?: string; completed?: number; total?: number; organization?: string } | null
+  summary?: ImpedimentSyncSummary | null
+  error_message?: string | null
+}
+
+export type ImpedimentItem = {
+  id: number
+  organization: string
+  team_project: string
+  initiative_label: string
+  scope_key: string
+  management_status: 'pending' | 'tracking' | 'resolved' | 'discarded'
+  azure_status: string
+  work_item_id: number
+  work_item_type: string | null
+  work_item_title: string | null
+  parent_work_item_id: number | null
+  parent_title: string | null
+  sprint_name: string | null
+  current_sprint_name: string | null
+  comment_text: string
+  comment_author: string | null
+  comment_created_at: string | null
+  resolved_at: string | null
+  resolved_by: string | null
+  azure_url: string | null
+  source_kind: string
+  recurrence_suspected: boolean
+  days_open: number | null
+  latest_observation: string | null
+  latest_observation_by: string | null
+  latest_observation_at: string | null
+  azure_replied: boolean
+  azure_reply_at: string | null
+  azure_reply_by: string | null
+}
+
+export type ImpedimentDashboard = {
+  year: number
+  month: number
+  prior: boolean
+  situation: ImpedimentSituation
+  indicators: {
+    total: number
+    pending: number
+    tracking: number
+    resolved: number
+    impacted_projects: number
+  }
+  by_project: Array<{
+    label: string
+    scope_key: string
+    pending: number
+    tracking: number
+    resolved: number
+    total: number
+  }>
+  follow_up: {
+    avg_resolution_days: number | null
+    oldest_open_days: number | null
+    sprints_analyzed: number | null
+    work_items_with_impediment: number
+  }
+  options: {
+    projects: Array<{ scope_key: string; label: string }>
+    sprints: string[]
+  }
+  total_found: number
+  items: ImpedimentItem[]
+  sync: ImpedimentSync | null
+}
+
 export const api = {
   health: () => request<{ status: string }>('/health'),
   listCollaborators: () => request<Collaborator[]>('/collaborators'),
@@ -1430,6 +1543,66 @@ export const api = {
     withProjectOrganization(query, params.organization)
     return request<ProjectEvolution>(`/projects/evolution?${query}`)
   },
+  impedimentDashboard: (params: {
+    year: number
+    month: number
+    organization?: AzureCollectionFilterValue
+    scope_key?: string
+    sprint_name?: string
+    situation: ImpedimentSituation
+    q?: string
+    prior?: boolean
+  }) => {
+    const query = new URLSearchParams({
+      year: String(params.year),
+      month: String(params.month),
+      situation: params.situation,
+    })
+    if (params.organization && params.organization !== 'all') query.set('organization', params.organization)
+    if (params.scope_key) query.set('scope_key', params.scope_key)
+    if (params.sprint_name) query.set('sprint_name', params.sprint_name)
+    if (params.q) query.set('q', params.q)
+    if (params.prior) query.set('prior', 'true')
+    return request<ImpedimentDashboard>(`/projects/impediments?${query}`)
+  },
+  syncImpediments: (payload: { year: number; month: number; organization?: AzureCollectionFilterValue }) =>
+    request<ImpedimentSync>('/projects/impediments/sync', {
+      method: 'POST',
+      body: JSON.stringify({
+        year: payload.year,
+        month: payload.month,
+        organization: payload.organization && payload.organization !== 'all' ? payload.organization : null,
+      }),
+    }),
+  impedimentSync: (id: number) => request<ImpedimentSync>(`/projects/impediments/sync/${id}`),
+  resolveImpediment: (id: number, note?: string) =>
+    request<{ ok: boolean }>(`/projects/impediments/${id}/resolve`, {
+      method: 'POST',
+      body: JSON.stringify({ note: note || null }),
+    }),
+  trackImpediment: (id: number) =>
+    request<{ ok: boolean }>(`/projects/impediments/${id}/tracking`, { method: 'POST' }),
+  reopenImpediment: (id: number) =>
+    request<{ ok: boolean }>(`/projects/impediments/${id}/reopen`, { method: 'POST' }),
+  discardImpediment: (id: number, note?: string) =>
+    request<{ ok: boolean }>(`/projects/impediments/${id}/discard`, {
+      method: 'POST',
+      body: JSON.stringify({ note: note ?? null }),
+    }),
+  replyImpedimentOnAzure: (id: number, text: string) =>
+    request<{ ok: boolean; comment_id?: number | null }>(`/projects/impediments/${id}/reply`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  observeImpediment: (id: number, text: string) =>
+    request<{ ok: boolean }>(`/projects/impediments/${id}/observations`, {
+      method: 'POST',
+      body: JSON.stringify({ text }),
+    }),
+  impedimentHistory: (id: number) =>
+    request<{ items: Array<{ id: number; created_at: string; kind: string; actor: string | null; message: string }> }>(
+      `/projects/impediments/${id}/history`,
+    ),
   latestSprintAnalysis: (params: { scope_key: string; sprint_keys: string[] }) => {
     const query = new URLSearchParams({ scope_key: params.scope_key })
     params.sprint_keys.forEach((key) => query.append('sprint_keys', key))
