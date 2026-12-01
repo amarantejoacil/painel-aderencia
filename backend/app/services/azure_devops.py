@@ -45,6 +45,12 @@ WORK_DATE_CREATED_PATTERNS = (
     re.compile(r"data\s*de\s*cria", re.IGNORECASE),
     re.compile(r"System\.CreatedDate", re.IGNORECASE),
 )
+# Na coleção DAPI o rótulo do formulário é "Data Referência", mas o campo é Called Date (CMMI).
+WORK_DATE_CALLED_DATE_FIELD = "Microsoft.VSTS.CMMI.CalledDate"
+WORK_DATE_CMMI_CALLED_PATTERNS = (
+    re.compile(r"^called\s*date$", re.IGNORECASE),
+    re.compile(r"Microsoft\.VSTS\.CMMI\.CalledDate", re.IGNORECASE),
+)
 WORK_DATE_FALLBACK_FIELD = "System.CreatedDate"
 
 
@@ -69,7 +75,7 @@ def label_work_date_field(reference: str) -> str:
     ref = (reference or "").strip()
     if ref == WORK_DATE_FALLBACK_FIELD:
         return "Create Date"
-    if ref.startswith("Custom."):
+    if ref == WORK_DATE_CALLED_DATE_FIELD or ref.startswith("Custom."):
         return "Data referência"
     return ref or "—"
 ACTIVITY_NAME_PATTERNS = (
@@ -300,6 +306,18 @@ class AzureDevOpsService:
                 return True
         return False
 
+    def _discover_work_date_field(self) -> str | None:
+        discovered_custom = self._match_field(WORK_DATE_NAME_PATTERNS, prefer_custom=True)
+        if discovered_custom:
+            return discovered_custom
+        discovered = self._match_field(WORK_DATE_NAME_PATTERNS)
+        if discovered:
+            return discovered
+        discovered_called = self._match_field(WORK_DATE_CMMI_CALLED_PATTERNS)
+        if discovered_called:
+            return discovered_called
+        return None
+
     def resolve_work_date_field(self) -> str:
         if self._resolved_work_date_field:
             return self._resolved_work_date_field
@@ -311,9 +329,9 @@ class AzureDevOpsService:
             )
             if not stale:
                 if configured == WORK_DATE_FALLBACK_FIELD:
-                    discovered_custom = self._match_field(WORK_DATE_NAME_PATTERNS, prefer_custom=True)
-                    if discovered_custom:
-                        self._resolved_work_date_field = discovered_custom
+                    discovered = self._discover_work_date_field()
+                    if discovered and discovered != WORK_DATE_FALLBACK_FIELD:
+                        self._resolved_work_date_field = discovered
                         return self._resolved_work_date_field
                 self._resolved_work_date_field = configured
                 return self._resolved_work_date_field
@@ -323,12 +341,7 @@ class AzureDevOpsService:
                 configured,
             )
 
-        discovered_custom = self._match_field(WORK_DATE_NAME_PATTERNS, prefer_custom=True)
-        if discovered_custom:
-            self._resolved_work_date_field = discovered_custom
-            return self._resolved_work_date_field
-
-        discovered = self._match_field(WORK_DATE_NAME_PATTERNS)
+        discovered = self._discover_work_date_field()
         if discovered:
             self._resolved_work_date_field = discovered
             return self._resolved_work_date_field

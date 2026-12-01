@@ -199,3 +199,22 @@ def test_resolve_work_date_falls_back_to_created_date() -> None:
     ]
     with patch.object(service, "_load_field_catalog", return_value=catalog):
         assert service.resolve_work_date_field() == "System.CreatedDate"
+
+
+def test_resolve_work_date_uses_called_date_when_no_custom_reference() -> None:
+    from app.services.azure_devops import WORK_DATE_CALLED_DATE_FIELD
+
+    service = AzureDevOpsService(
+        base_url="https://dev.azure.com",
+        organization="DAPI",
+        project="Projeto",
+        pat="secret-pat",
+        work_date_field="System.CreatedDate",
+        activity_field="",
+    )
+    catalog = [
+        {"name": "Called Date", "referenceName": WORK_DATE_CALLED_DATE_FIELD},
+        {"name": "Created Date", "referenceName": "System.CreatedDate"},
+    ]
+    with patch.object(service, "_load_field_catalog", return_value=catalog):
+        assert service.resolve_work_date_field() == WORK_DATE_CALLED_DATE_FIELD

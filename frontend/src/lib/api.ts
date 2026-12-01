@@ -40,6 +40,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return data as T
 }
 
+async function requestBlob(path: string, init?: RequestInit): Promise<Blob> {
+  const response = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: {
+      ...(init?.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+      ...init?.headers,
+    },
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => null)
+    const message =
+      data?.detail?.message ||
+      (typeof data?.detail === 'string' ? data.detail : null) ||
+      'Não foi possível concluir a operação.'
+    throw new Error(message)
+  }
+  return response.blob()
+}
+
 export type CollaboratorAzureSource = {
   id?: number
   connection_id: number
@@ -1193,6 +1212,25 @@ export type ImpedimentItem = {
   azure_reply_by: string | null
 }
 
+export type ImpedimentReportSprint = {
+  sprint_key: string
+  organization: string
+  scope_key: string
+  initiative_label: string
+  team_project: string
+  name: string
+  start_date: string
+  finish_date: string
+  status: string
+  impediment_count: number
+}
+
+export type ImpedimentReportPreview = {
+  sprint_count: number
+  impediment_count: number
+  ready: boolean
+}
+
 export type ImpedimentDashboard = {
   year: number
   month: number
@@ -1603,6 +1641,63 @@ export const api = {
     request<{ items: Array<{ id: number; created_at: string; kind: string; actor: string | null; message: string }> }>(
       `/projects/impediments/${id}/history`,
     ),
+  impedimentReportSprints: (params: {
+    year: number
+    month: number
+    organization?: AzureCollectionFilterValue
+    scope_key?: string
+  }) => {
+    const query = new URLSearchParams({
+      year: String(params.year),
+      month: String(params.month),
+    })
+    if (params.organization && params.organization !== 'all') query.set('organization', params.organization)
+    if (params.scope_key) query.set('scope_key', params.scope_key)
+    return request<{ sprints: ImpedimentReportSprint[]; default_sprint_keys: string[] }>(
+      `/projects/impediments/report/sprints?${query}`,
+    )
+  },
+  impedimentReportPreview: (payload: {
+    year: number
+    month: number
+    organization?: AzureCollectionFilterValue
+    scope_key?: string
+    sprint_keys: string[]
+    situation: 'all' | 'open' | 'resolved'
+    include_azure_comments: boolean
+    include_management_notes: boolean
+    include_prior_pending: boolean
+    include_ai_analysis?: boolean
+  }) =>
+    request<ImpedimentReportPreview>('/projects/impediments/report/preview', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        organization: payload.organization && payload.organization !== 'all' ? payload.organization : null,
+        scope_key: payload.scope_key || null,
+      }),
+    }),
+  exportImpedimentReport: (payload: {
+    year: number
+    month: number
+    organization?: AzureCollectionFilterValue
+    scope_key?: string
+    sprint_keys: string[]
+    situation: 'all' | 'open' | 'resolved'
+    include_azure_comments: boolean
+    include_management_notes: boolean
+    include_prior_pending: boolean
+    include_ai_analysis?: boolean
+    format: 'pdf' | 'xlsx' | 'md'
+  }) =>
+    requestBlob('/projects/impediments/report/export', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        organization: payload.organization && payload.organization !== 'all' ? payload.organization : null,
+        scope_key: payload.scope_key || null,
+      }),
+    }),
   latestSprintAnalysis: (params: { scope_key: string; sprint_keys: string[] }) => {
     const query = new URLSearchParams({ scope_key: params.scope_key })
     params.sprint_keys.forEach((key) => query.append('sprint_keys', key))

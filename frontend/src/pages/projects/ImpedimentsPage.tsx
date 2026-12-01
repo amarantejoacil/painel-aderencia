@@ -10,6 +10,7 @@ import {
   Layers,
   ListChecks,
   MessageSquare,
+  FileText,
   RefreshCw,
   Search,
   SquareKanban,
@@ -28,6 +29,7 @@ import {
   type ImpedimentSync,
 } from '@/lib/api'
 import { formatDateTime } from '@/lib/format'
+import { ImpedimentReportModal } from '@/pages/projects/impediments/ImpedimentReportModal'
 import { cn } from '@/lib/utils'
 
 type HistoryRow = { id: number; created_at: string; kind: string; actor: string | null; message: string }
@@ -100,6 +102,7 @@ export function ImpedimentsPage() {
   const [historyRows, setHistoryRows] = useState<HistoryRow[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  const [reportOpen, setReportOpen] = useState(false)
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(searchInput.trim()), 300)
@@ -235,10 +238,16 @@ export function ImpedimentsPage() {
           </p>
         </div>
         <div className="lg:text-right">
-          <Button type="button" onClick={() => void startSync()} disabled={running}>
-            <RefreshCw size={16} className={running ? 'animate-spin' : undefined} />
-            {running ? 'Sincronizando…' : 'Sincronizar impedimentos'}
-          </Button>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" onClick={() => setReportOpen(true)}>
+              <FileText size={16} />
+              Gerar relatório
+            </Button>
+            <Button type="button" onClick={() => void startSync()} disabled={running}>
+              <RefreshCw size={16} className={running ? 'animate-spin' : undefined} />
+              {running ? 'Sincronizando…' : 'Sincronizar impedimentos'}
+            </Button>
+          </div>
           <p className="mt-2 text-xs text-muted">
             {sync?.finished_at || sync?.created_at
               ? `Última sincronização: ${formatDateTime(sync.finished_at || sync.created_at || '')}`
@@ -513,6 +522,16 @@ export function ImpedimentsPage() {
           ) : null}
         </div>
       </div>
+
+      <ImpedimentReportModal
+        open={reportOpen}
+        onClose={() => setReportOpen(false)}
+        year={year}
+        month={month}
+        organization={collection.value}
+        initialScopeKey={scopeKey}
+        projects={data?.options.projects ?? []}
+      />
 
       {historyFor ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4" role="dialog" aria-modal="true">

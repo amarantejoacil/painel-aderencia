@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +20,17 @@ from app.services.project_tracking.impediment_center.actions import (
 )
 from app.services.project_tracking.impediment_center.azure_reply import reply_on_azure
 from app.services.project_tracking.impediment_center.query import _sync_payload, dashboard
+from app.services.project_tracking.impediment_center.report_ai import generate_ai_analysis
+from app.services.project_tracking.impediment_center.report_builder import (
+    ReportRequest,
+    build_report_context,
+    count_report_impediments,
+    default_sprint_selection,
+)
+from app.services.project_tracking.impediment_center.report_excel import build_impediment_report_excel
+from app.services.project_tracking.impediment_center.report_markdown import build_impediment_report_markdown
+from app.services.project_tracking.impediment_center.report_pdf import build_impediment_report_pdf
+from app.services.project_tracking.impediment_center.report_sprints import list_report_sprints
 from app.services.project_tracking.impediment_center.sync import run_impediment_sync, utcnow
 
 router = APIRouter(prefix="/projects/impediments", tags=["impediments"])
@@ -39,6 +52,23 @@ class ObservationIn(BaseModel):
 
 class ReplyIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
+
+
+class ImpedimentReportPreviewIn(BaseModel):
+    year: int = Field(ge=2000, le=2100)
+    month: int = Field(ge=1, le=12)
+    organization: str | None = None
+    scope_key: str | None = None
+    sprint_keys: list[str] = Field(default_factory=list)
+    situation: Literal["all", "open", "resolved"] = "all"
+    include_azure_comments: bool = True
+    include_management_notes: bool = True
+    include_prior_pending: bool = False
+    include_ai_analysis: bool = True
+
+
+class ImpedimentReportExportIn(ImpedimentReportPreviewIn):
+    format: Literal["pdf", "xlsx", "md"] = "pdf"
 
 
 def _require_configured(db: Session) -> None:
@@ -123,6 +153,108 @@ def get_sync(run_id: int, db: Session = Depends(get_db)) -> dict:
         raise HTTPException(status_code=404, detail="Sincronização não encontrada.")
     payload = _sync_payload(row)
     return payload or {}
+
+
+@router.get("/report/sprints")
+def report_sprints(
+    year: int = Query(ge=2000, le=2100),
+    month: int = Query(ge=1, le=12),
+    organization: str | None = None,
+    scope_key: str | None = None,
+    db: Session = Depends(get_db),
+) -> dict:
+    sprints = list_report_sprints(db, year=year, month=month, organization=organization, scope_key=scope_key or None)
+    default_keys = default_sprint_selection(sprints, year, month)
+    return {"sprints": sprints, "default_sprint_keys": default_keys}
+
+
+@router.post("/report/preview")
+def report_preview(payload: ImpedimentReportPreviewIn, db: Session = Depends(get_db)) -> dict:
+    if not payload.sprint_keys:
+        return {
+            "sprint_count": 0,
+            "impediment_count": 0,
+            "ready": False,
+        }
+    sprint_meta = list_report_sprints(
+        db,
+        year=payload.year,
+        month=payload.month,
+        organization=payload.organization,
+        scope_key=payload.scope_key,
+    )
+    request = ReportRequest(
+        year=payload.year,
+        month=payload.month,
+        sprint_keys=payload.sprint_keys,
+        organization=payload.organization,
+        situation=payload.situation,
+        include_azure_comments=payload.include_azure_comments,
+        include_management_notes=payload.include_management_notes,
+        include_prior_pending=payload.include_prior_pending,
+        include_ai_analysis=payload.include_ai_analysis,
+    )
+    count = count_report_impediments(db, request, sprint_meta=sprint_meta)
+    return {
+        "sprint_count": len(payload.sprint_keys),
+        "impediment_count": count,
+        "ready": len(payload.sprint_keys) > 0,
+    }
+
+
+@router.post("/report/export")
+def report_export(payload: ImpedimentReportExportIn, db: Session = Depends(get_db)) -> Response:
+    if not payload.sprint_keys:
+        raise HTTPException(status_code=422, detail="Selecione ao menos uma sprint.")
+    sprint_meta = list_report_sprints(
+        db,
+        year=payload.year,
+        month=payload.month,
+        organization=payload.organization,
+        scope_key=payload.scope_key,
+    )
+    request = ReportRequest(
+        year=payload.year,
+        month=payload.month,
+        sprint_keys=payload.sprint_keys,
+        organization=payload.organization,
+        situation=payload.situation,
+        include_azure_comments=payload.include_azure_comments,
+        include_management_notes=payload.include_management_notes,
+        include_prior_pending=payload.include_prior_pending,
+        include_ai_analysis=payload.include_ai_analysis,
+    )
+    try:
+        context = build_report_context(db, request, sprint_meta=sprint_meta)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if payload.include_ai_analysis and payload.format in ("pdf", "md"):
+        ai_result, ai_error = generate_ai_analysis(db, context)
+        context.ai_analysis = ai_result
+        context.ai_error = ai_error
+    if payload.format == "xlsx":
+        buffer = build_impediment_report_excel(context)
+        filename = f"relatorio-impedimentos-{payload.year}-{payload.month:02d}.xlsx"
+        return Response(
+            content=buffer.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    if payload.format == "md":
+        buffer = build_impediment_report_markdown(context)
+        filename = f"relatorio-impedimentos-{payload.year}-{payload.month:02d}.md"
+        return Response(
+            content=buffer.getvalue(),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    buffer = build_impediment_report_pdf(context)
+    filename = f"relatorio-impedimentos-{payload.year}-{payload.month:02d}.pdf"
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 def _missing(exc: LookupError) -> HTTPException:

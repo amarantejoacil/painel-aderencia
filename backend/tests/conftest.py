@@ -12,8 +12,7 @@ engine = create_engine(TEST_URL, pool_pre_ping=True)
 TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 
-@pytest.fixture
-def client():
+def _reset_db():
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     ensure_schema(engine)
@@ -23,6 +22,19 @@ def client():
     finally:
         db.close()
 
+
+@pytest.fixture
+def db():
+    _reset_db()
+    session = TestingSession()
+    try:
+        yield session
+    finally:
+        session.close()
+
+
+@pytest.fixture
+def client(db):
     def override_db():
         session = TestingSession()
         try:
